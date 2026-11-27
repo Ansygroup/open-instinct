@@ -39,6 +39,8 @@ import { parseChatStream } from "../packages/http-adapters/dist/index.js";
 
 import { ContentHashArtifactStore, shadowModel } from "../packages/eval-harness/dist/index.js";
 
+import { loadSkillPlugin } from "../packages/plugin-skills/dist/index.js";
+
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_BUDGET_PATH = path.join(REPO_ROOT, "bench", "budgets.json");
 
@@ -283,6 +285,9 @@ export async function runCoreBenchSuite() {
     ledger.scheduleFollowUp("fixture", 10, "fixture wake");
     return createEffectWakeScheduler(ledger, { plan: () => ({ kind: "fixture", payload: {} }) }).tick();
   });
+
+  const sample = path.join(REPO_ROOT, "packages/plugin-skills/samples/meeting-notes/1.1.0");
+  bench.add("pluginSkills.load.fixture", () => loadSkillPlugin(sample), { iterations: 100, warmupIterations: 20 });
 
   const journalDir = fs.mkdtempSync(path.join(tmpdir(), "oi-bench-"));
   try {

@@ -88,6 +88,10 @@
     "apiMcp.ownerChallengeAndDecision": {
       "maxMeanMs": 0.4,
       "maxP95Ms": 1
+    },
+    "pluginSkills.load.fixture": {
+      "maxMeanMs": 0.75,
+      "maxP95Ms": 2
     }
   }
 }

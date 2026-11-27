@@ -27,6 +27,7 @@ export const LAYER_GROUPS = Object.freeze({
     "outcome-ledger",
     "regret-model",
     "skill-lab",
+    "plugin-skills",
   ],
   kernel: ["core"],
   channels: ["inkbox", "whatsapp", "atomicmail"],

@@ -105,6 +105,17 @@ export class SkillLab {
     return structuredClone(rec);
   }
 
+  /** Compare two explicit versions on identical paired episodes without changing promotion state. */
+  public compareSkillVersions(baseline: string, candidate: string, episodes: readonly SkillReplayEpisode[]): ABComparisonReport {
+    if (baseline === candidate) throw new Error("Distinct skill versions required");
+    const ids = new Set(episodes.map(({ episodeId }) => episodeId));
+    if (!ids.size || ids.has("") || ids.size !== episodes.length) throw new Error("Replay requires nonempty, uniquely identified paired episodes");
+    return compareRunsAB(
+      evaluateSuite(baseline, episodes.map(ep => ({ episodeId: ep.episodeId, events: ep.baselineEvents, checkers: ep.checkers }))),
+      evaluateSuite(candidate, episodes.map(ep => ({ episodeId: ep.episodeId, events: ep.candidateEvents, checkers: ep.checkers }))),
+    );
+  }
+
   public evaluateCandidateAB(params: {
     skill: SkillPlaybook;
     baselineLabel?: string;
@@ -112,29 +123,8 @@ export class SkillLab {
   }): SkillABProposal {
     const skill = this.skills.get(this.keyFor(params.skill));
     if (!skill || skill.status !== "draft") throw new Error("Register a draft first");
-    const ids = new Set(params.episodes.map(({ episodeId }) => episodeId));
-    if (!ids.size || ids.has("") || ids.size !== params.episodes.length) {
-      throw new Error("Replay requires nonempty, uniquely identified paired episodes");
-    }
     const lint = lintSkillPlaybook(skill);
-    const baselineSuite = evaluateSuite(
-      params.baselineLabel ?? "incumbent-baseline",
-      params.episodes.map((ep) => ({
-        episodeId: ep.episodeId,
-        events: ep.baselineEvents,
-        checkers: ep.checkers,
-      })),
-    );
-    const candidateSuite = evaluateSuite(
-      `${params.skill.skillId}@v${params.skill.version}`,
-      params.episodes.map((ep) => ({
-        episodeId: ep.episodeId,
-        events: ep.candidateEvents,
-        checkers: ep.checkers,
-      })),
-    );
-
-    const abReport = compareRunsAB(baselineSuite, candidateSuite);
+    const abReport = this.compareSkillVersions(params.baselineLabel ?? "incumbent-baseline", `${skill.skillId}@v${skill.version}`, params.episodes);
     const shouldPromote =
       lint.valid && abReport.recommendation === "promote_candidate";
 
