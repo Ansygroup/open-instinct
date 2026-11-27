@@ -161,6 +161,7 @@ export interface OwnerPolicyAuditEntry {
   readonly changeKind:
     | "settings.initialized"
     | "settings.updated"
+    | "verification.task_override"
     | "tool_override.set"
     | "tool_override.cleared"
     | "action_override.set"
@@ -508,6 +509,19 @@ export class OwnerPolicyStore {
           ? "Matching rule expired; fell through to default autonomous allow"
           : "Default owner policy is autonomous allow",
     };
+  }
+
+  readonly #verificationWaivers = new Set<string>();
+
+  public setTaskVerificationRequired(taskId: string, required: boolean, actor = "owner"): void {
+    if (!taskId.trim()) throw new Error("Task ID required");
+    this.appendAudit(actor, "verification.task_override", "Changed task verification requirement", { taskId, required });
+    if (required) this.#verificationWaivers.delete(taskId);
+    else this.#verificationWaivers.add(taskId);
+  }
+
+  public requiresTaskVerification(taskId: string): boolean {
+    return !this.#verificationWaivers.has(taskId);
   }
 
   private appendAudit(

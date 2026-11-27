@@ -29,7 +29,7 @@ describe("OutcomeLedger: closed states (done/blocked/failed), fast ack + single 
         headlineResult: "MS777 arrives at Terminal 3 Gate F4",
         evidence: [],
       }),
-    ).toThrow(/without at least one recorded evidence item/);
+    ).toThrow(/Verified completion required/);
 
     // Advance 60s -> follow-up wake fires once
     now += 60_000;
@@ -40,9 +40,10 @@ describe("OutcomeLedger: closed states (done/blocked/failed), fast ack + single 
 
     // Close as 'done' with page_snapshot evidence; strips preamble fluff for results-first summary
     now += 15_000;
-    const closed = ledger.closeDone({
+    const closed = ledger.verifyCompletion({
+      originalRequest: task.requestText, claims: [],
       taskId: "t-flight",
-      headlineResult:
+      proposedResult:
         "Sure! I have checked it: MS777 arrives on time at Terminal 3 Gate F4.",
       evidence: [
         {
@@ -53,7 +54,7 @@ describe("OutcomeLedger: closed states (done/blocked/failed), fast ack + single 
       ],
     });
 
-    expect(closed.task.state).toBe("done");
+    expect(closed.closedState).toBe("done");
     expect(closed.completionReport).toBe(
       "Checked it: MS777 arrives on time at Terminal 3 Gate F4. [evidence: page_snapshot]",
     );

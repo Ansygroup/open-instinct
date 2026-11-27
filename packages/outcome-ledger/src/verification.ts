@@ -166,7 +166,7 @@ export class SelfAuditVerifier {
     }
 
     const hasConcreteEvidence = input.evidence.some(
-      (e) => e.kind === "test_output" || e.kind === "page_snapshot",
+      (e) => (e.kind === "test_output" || e.kind === "page_snapshot") && e.summary.trim().length > 0,
     );
 
     const weakSpotReport = buildWeakSpotReport({
@@ -202,36 +202,6 @@ export class SelfAuditVerifier {
     closedState: "done" | "blocked";
     completionReport: string;
   } {
-    const verification = this.verify(input);
-
-    if (verification.passedForDone) {
-      const headlineWithWeakSpotNote = verification.weakSpotReport.hasWeakSpots
-        ? `${input.proposedResult} (${verification.weakSpotReport.summaryText})`
-        : input.proposedResult;
-      const closed = ledger.closeDone({
-        taskId: input.taskId,
-        headlineResult: headlineWithWeakSpotNote,
-        evidence: input.evidence,
-      });
-      return {
-        verification,
-        closedState: "done",
-        completionReport: closed.completionReport,
-      };
-    }
-
-    const blocked = ledger.closeBlockedOrFailed({
-      taskId: input.taskId,
-      state: "blocked",
-      headlineResult: input.proposedResult,
-      detail: verification.weakSpotReport.summaryText,
-      nextActionRecommended: "Supply missing source link, deliverable, or test/snapshot evidence",
-      evidence: input.evidence,
-    });
-    return {
-      verification,
-      closedState: "blocked",
-      completionReport: blocked.completionReport,
-    };
+    return ledger.verifyCompletion(input);
   }
 }

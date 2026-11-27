@@ -1,5 +1,6 @@
 // Copyright (c) the project owner
 
+import { type OutcomeLedger, type SelfAuditVerificationInput } from "@open-instinct/outcome-ledger";
 import { SystemClock, type Clock } from "./clock-and-fakes.js";
 import { OrchestraEventLog, TypedScratchpad, type ScratchpadSchema } from "./event-stream.js";
 import { DEFAULT_ROLES, TaskRouter } from "./roles-and-router.js";
@@ -22,6 +23,11 @@ import type {
 
 export interface OrchestraEngineConfig<S extends Record<string, unknown> = Record<string, unknown>> {
   model: ModelPort;
+  /** Omit only for compute-only runs which do not represent ledger tasks. A managed run ID is the task ID. */
+  completion?: {
+    ledger: OutcomeLedger;
+    collect: (candidate: { taskId: string; output: string }) => Pick<SelfAuditVerificationInput, "claims" | "evidence" | "requiredDeliverables"> | Promise<Pick<SelfAuditVerificationInput, "claims" | "evidence" | "requiredDeliverables">>;
+  };
   clock?: Clock;
   roles?: readonly RoleSpec[];
   tools?: Record<string, ToolHandler>;
@@ -87,6 +93,7 @@ function checkBudgetExceeded(
 }
 
 export class OrchestraEngine<S extends Record<string, unknown> = Record<string, unknown>> {
+  readonly #completion: OrchestraEngineConfig<S>["completion"];
   private readonly model: ModelPort;
   private readonly clock: Clock;
   private readonly roles = new Map<string, RoleSpec>();
@@ -101,6 +108,7 @@ export class OrchestraEngine<S extends Record<string, unknown> = Record<string, 
 
   constructor(cfg: OrchestraEngineConfig<S>) {
     this.model = cfg.model;
+    this.#completion = cfg.completion && { ...cfg.completion };
     this.clock = cfg.clock ?? new SystemClock();
     for (const r of Object.values(DEFAULT_ROLES)) this.roles.set(r.id, r);
     if (cfg.roles) {
@@ -112,6 +120,37 @@ export class OrchestraEngine<S extends Record<string, unknown> = Record<string, 
     this.scratchpadSchema = cfg.scratchpadSchema;
     this.maxHandoffs = cfg.maxHandoffs ?? 6;
     this.maxToolIterationsPerTurn = cfg.maxToolIterationsPerTurn ?? 6;
+  }
+
+  #assertOpenTask(runId: string): void {
+    if (!this.#completion) return;
+    const task = this.#completion.ledger.getTask(runId);
+    if (!task || (task.state !== "open" && task.state !== "in_progress")) {
+      throw new Error("Managed run must reference an open ledger task");
+    }
+  }
+
+  async #finalizeRun(log: OrchestraEventLog, output: string, runStartMs: number, spanId: string, signal: AbortSignal) {
+    let failure: string | undefined;
+    if (this.#completion) {
+      const { ledger, collect } = this.#completion;
+      try {
+        const task = ledger.getTask(log.runId)!;
+        const proof = await collect({ taskId: log.runId, output });
+        signal.throwIfAborted();
+        const result = ledger.verifyCompletion({ ...proof, taskId: log.runId, originalRequest: task.requestText, proposedResult: output });
+        if (result.closedState !== "done") failure = "Task verification did not pass";
+      } catch {
+        failure = "Task verification could not complete";
+      }
+    }
+    if (signal.aborted) failure = "Run aborted";
+    const timestampMs = this.clock.nowMs();
+    log.append(failure
+      ? { timestampMs, kind: signal.aborted ? "run.cancelled" : "run.failed", payload: { reason: failure } }
+      : { timestampMs, kind: "run.completed", payload: { finalOutput: output, wallTimeMs: timestampMs - runStartMs } });
+    log.append({ timestampMs, kind: "span.ended", spanId, payload: { status: failure ? "error" : "ok" } });
+    return { runId: log.runId, state: log.project(), events: log.events() };
   }
 
   private nextSpanId(prefix: string): string {
@@ -723,6 +762,7 @@ export class OrchestraEngine<S extends Record<string, unknown> = Record<string, 
    */
   async runSequential(opts: RunSequentialOptions): Promise<OrchestraRunResult> {
     const runId = opts.runId ?? `run-${this.clock.nowMs()}`;
+    this.#assertOpenTask(runId);
     const log = new OrchestraEventLog(runId);
     const initialAgentId = opts.initialAgentId ?? opts.steps[0]?.agentId ?? "planner";
     const runStartMs = this.clock.nowMs();
@@ -766,6 +806,10 @@ export class OrchestraEngine<S extends Record<string, unknown> = Record<string, 
     checkpoint: OrchestraCheckpoint,
     opts: { signal?: AbortSignal; onCheckpoint?: RunSequentialOptions["onCheckpoint"] } = {},
   ): Promise<OrchestraRunResult> {
+    this.#assertOpenTask(checkpoint.runId);
+    if (checkpoint.events.some(e => e.kind.startsWith("run.") && e.kind !== "run.started")) {
+      throw new Error("Cannot resume a terminal checkpoint");
+    }
     const log = new OrchestraEventLog(checkpoint.runId, checkpoint.events);
     const firstEv = checkpoint.events[0];
     const runStartMs = firstEv?.timestampMs ?? this.clock.nowMs();
@@ -903,21 +947,7 @@ export class OrchestraEngine<S extends Record<string, unknown> = Record<string, 
         }
       }
 
-      const wallTimeMs = this.clock.nowMs() - runStartMs;
-      log.append({
-        timestampMs: this.clock.nowMs(),
-        kind: "run.completed",
-        agentId: activeAgent,
-        payload: { finalOutput: lastOutput, wallTimeMs },
-      });
-      log.append({
-        timestampMs: this.clock.nowMs(),
-        kind: "span.ended",
-        spanId: runSpanId,
-        payload: { status: "ok" },
-      });
-
-      return { runId: log.runId, state: log.project(), events: log.events() };
+      return await this.#finalizeRun(log, lastOutput, runStartMs, runSpanId, runAbort.signal);
     } finally {
       cleanup();
     }
@@ -930,6 +960,7 @@ export class OrchestraEngine<S extends Record<string, unknown> = Record<string, 
    */
   async runFanOut(opts: RunFanOutOptions): Promise<OrchestraRunResult> {
     const runId = opts.runId ?? `run-${this.clock.nowMs()}`;
+    this.#assertOpenTask(runId);
     const log = new OrchestraEventLog(runId);
     const runStartMs = this.clock.nowMs();
     const runSpanId = this.nextSpanId("run");
@@ -1108,20 +1139,7 @@ export class OrchestraEngine<S extends Record<string, unknown> = Record<string, 
         }
       }
 
-      const wallTimeMs = this.clock.nowMs() - runStartMs;
-      log.append({
-        timestampMs: this.clock.nowMs(),
-        kind: "run.completed",
-        payload: { finalOutput, wallTimeMs },
-      });
-      log.append({
-        timestampMs: this.clock.nowMs(),
-        kind: "span.ended",
-        spanId: runSpanId,
-        payload: { status: "ok" },
-      });
-
-      return { runId: log.runId, state: log.project(), events: log.events() };
+      return await this.#finalizeRun(log, finalOutput, runStartMs, runSpanId, fanoutAbort.signal);
     } finally {
       cleanup();
     }

@@ -1,3 +1,5 @@
+import type { OwnerPolicyStore } from "@open-instinct/owner-policy";
+import { SelfAuditVerifier, type SelfAuditVerificationInput } from "./verification.js";
 // Copyright (c) the project owner
 
 export type OpenLedgerState = "open" | "in_progress";
@@ -134,7 +136,9 @@ export class OutcomeLedger {
   private taskSeq = 1;
   private wakeSeq = 1;
 
-  constructor(options?: { nowMs?: () => number }) {
+  readonly #ownerPolicy?: OwnerPolicyStore;
+  constructor(options?: { nowMs?: () => number; ownerPolicy?: OwnerPolicyStore }) {
+    this.#ownerPolicy = options?.ownerPolicy;
     this.nowMs = options?.nowMs ?? (() => Date.now());
   }
 
@@ -144,6 +148,7 @@ export class OutcomeLedger {
   } {
     const now = this.nowMs();
     const taskId = input.taskId ?? `task-${this.taskSeq++}`;
+    if (this.tasks.has(taskId)) throw new Error("Task ID already exists");
     const dueAtMs = input.dueAtMs ?? now + (input.defaultSlaMs ?? 300_000);
     const shortReq =
       input.requestText.length > 64
@@ -211,6 +216,30 @@ export class OutcomeLedger {
     task: OutcomeTaskRecord;
     completionReport: string;
   } {
+    if (this.#ownerPolicy?.requiresTaskVerification(input.taskId) !== false) {
+      throw new Error("Verified completion required");
+    }
+    return this.#sealDone(input);
+  }
+
+  public verifyCompletion(input: SelfAuditVerificationInput) {
+    const task = this.requireTask(input.taskId);
+    this.assertNotClosed(task);
+    const bound = { ...input, originalRequest: task.requestText };
+    const verification = new SelfAuditVerifier().verify(bound);
+    if (verification.passedForDone || this.#ownerPolicy?.requiresTaskVerification(task.taskId) === false) {
+      const headlineResult = verification.passedForDone
+        ? (verification.weakSpotReport.hasWeakSpots ? `${bound.proposedResult} (${verification.weakSpotReport.summaryText})` : bound.proposedResult)
+        : `${bound.proposedResult} (owner waived verification; ${verification.weakSpotReport.summaryText})`;
+      const closed = this.#sealDone({ taskId: task.taskId, headlineResult, evidence: bound.evidence });
+      return { verification, closedState: "done" as const, completionReport: closed.completionReport };
+    }
+    const closed = this.closeBlockedOrFailed({ taskId: task.taskId, state: "blocked", headlineResult: "Verification did not pass",
+      detail: verification.weakSpotReport.summaryText, evidence: bound.evidence });
+    return { verification, closedState: "blocked" as const, completionReport: closed.completionReport };
+  }
+
+  #sealDone(input: CloseDoneInput): { task: OutcomeTaskRecord; completionReport: string } {
     const rec = this.requireTask(input.taskId);
     this.assertNotClosed(rec);
 
@@ -218,7 +247,7 @@ export class OutcomeLedger {
     for (const ev of input.evidence) {
       rec.evidence.push({ ...ev, recordedAtMs: now });
     }
-    if (rec.evidence.length === 0) {
+    if (rec.evidence.length === 0 && this.#ownerPolicy?.requiresTaskVerification(rec.taskId) !== false) {
       throw new Error(
         `Cannot mark task '${input.taskId}' as 'done' without at least one recorded evidence item`,
       );
@@ -235,6 +264,7 @@ export class OutcomeLedger {
     task: OutcomeTaskRecord;
     completionReport: string;
   } {
+    if (input.state !== "blocked" && input.state !== "failed") throw new Error("Invalid non-success state");
     const rec = this.requireTask(input.taskId);
     this.assertNotClosed(rec);
 
