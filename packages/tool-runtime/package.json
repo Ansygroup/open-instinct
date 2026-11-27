@@ -23,6 +23,7 @@
     "lint": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@open-instinct/audit-redaction": "workspace:*",
     "@open-instinct/owner-policy": "workspace:*"
   },
   "devDependencies": {

@@ -1,6 +1,7 @@
 // Copyright (c) the project owner
 
 import { OwnerPolicyStore } from "@open-instinct/owner-policy";
+import { ToolAuditRedactor } from "@open-instinct/audit-redaction";
 import {
   TRUST_TIER_ORDER,
   type ApprovalGatePort,
@@ -141,6 +142,7 @@ export class ToolRuntime {
   private readonly approvalGate: ApprovalGatePort;
   private readonly maxBudgetUsd?: number;
   private readonly nowMs: () => number;
+  private readonly auditRedactor: ToolAuditRedactor;
   private spentUsd = 0;
   private callCounter = 0;
   private readonly auditLog: ToolAuditEntry[] = [];
@@ -153,6 +155,7 @@ export class ToolRuntime {
     this.approvalGate = opts.approvalGate ?? new InMemoryApprovalGate();
     this.maxBudgetUsd = opts.maxBudgetUsd;
     this.nowMs = opts.nowMs ?? (() => Date.now());
+    this.auditRedactor = new ToolAuditRedactor();
   }
 
   register<Args, Result>(spec: ToolSpec<Args, Result>): void {
@@ -163,15 +166,20 @@ export class ToolRuntime {
     return this.spentUsd;
   }
 
+  /** Keep an opaque value out of audit records until released or its one-hour default TTL expires. */
+  registerSensitiveValue(value: string): () => void {
+    return this.auditRedactor.registerSensitiveValue(value);
+  }
+
   getAuditLog(): readonly ToolAuditEntry[] {
     return this.auditLog;
   }
 
   private recordAudit(entry: Omit<ToolAuditEntry, "seq">): void {
+    const safeEntry = this.auditRedactor.redactValue(entry) as Omit<ToolAuditEntry, "seq">;
     this.auditLog.push({
       seq: this.auditLog.length + 1,
-      ...entry,
-      argsSummary: structuredClone(entry.argsSummary),
+      ...safeEntry,
     });
   }
 
@@ -372,7 +380,7 @@ export class ToolRuntime {
         costChargedUsd: spec.budgetCostUsd,
       };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
+      const msg = this.auditRedactor.redactText(err instanceof Error ? err.message : String(err));
       this.recordAudit({
         callId,
         timestampMs: startMs,
