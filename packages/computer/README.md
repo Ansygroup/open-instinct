@@ -120,6 +120,10 @@ between the conversation and the desktop. Paths must be absolute and under `/dat
 text; other files as base64 (or a size note above 256 KiB). On the hosted backend the server's
 own `read_file` and `write_file` tools do the same job.
 
+## Round 17 inert action-contract fixtures
+
+`fixtures/round-17/action-contracts.json` contains source-attributed, **Modified for open-instinct** schema fixtures for click, type, scroll, screenshot, key, and wait. They are data only and are not connected to either backend above. The tests pass invented arguments to a recording fake only; they do not inject real mouse/keyboard input, capture a real screen, make network calls, or write files. Source pins, license copies, hashes, skipped items, and file-level adaptations are in `fixtures/round-17/README.md`, `NOTICE.third-party.txt`, and `docs/VENDORING.md`.
+
 ## Testing
 
 ```
