@@ -125,7 +125,7 @@ function isPublicAddress(address: string): boolean {
     const second = segments[1]!;
     return first >= 0x2000 && first <= 0x3fff &&
       !((first === 0x2001 && (second <= 0x01ff || second === 0x0db8)) ||
-        first === 0x2002 || (first === 0x3fff && second <= 0x000f));
+        first === 0x2002 || (first === 0x3fff && second <= 0x0fff));
   }
   return false;
 }

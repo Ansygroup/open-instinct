@@ -111,7 +111,7 @@ it("fails closed across IPv4 special-use and IPv6 non-global DNS ranges", async 
     // documentation, 6to4 and the compressed-leading-zero regression from review.
     "::", "::1", "::ffff:8.8.8.8", "::ffff:192.0.2.1", "fc00::1", "fd12:3456::1",
     "fe80::1", "ff02::1", "100::1", "2001::1", "2001:db8::1", "2002::1",
-    "3fff::1", "::2000:0:0:1",
+    "3fff::1", "3fff:f::1", "3fff:10::1", "3fff:100::1", "3fff:fff::1", "::2000:0:0:1",
   ];
   for (const address of nonPublic) {
     let transportCalls = 0;
@@ -128,7 +128,7 @@ it("accepts representative public IPv4 and IPv6 DNS answers", async () => {
   const endpoint = "https://api.example.invalid/v1/chat/completions";
   const secureEnv = { ...env(endpoint), OI_MODEL_APPROVED_ORIGIN: "https://api.example.invalid", OI_EGRESS_ALLOWLIST: "https://api.example.invalid" };
   const body = 'data: {"choices":[{"delta":{"content":"fixture"}}]}\n\ndata: {"usage":{"prompt_tokens":1,"completion_tokens":2}}\n\ndata: [DONE]\n\n';
-  for (const address of ["1.1.1.1", "8.8.8.8", "2001:4860:4860::8888", "2606:4700:4700::1111"]) {
+  for (const address of ["1.1.1.1", "8.8.8.8", "2001:4860:4860::8888", "2606:4700:4700::1111", "3fff:1000::1"]) {
     let pinned: string | undefined;
     const fake: AdapterEgressPort = {
       resolve: async () => [address],
