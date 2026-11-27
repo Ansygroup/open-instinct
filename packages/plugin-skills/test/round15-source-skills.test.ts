@@ -15,6 +15,18 @@ const sourceSkills = [
   "seo-blog-intro",
   "seo-fact-check",
   "agent-safety-review",
+  "test-plan-red-green",
+  "debugging-triage",
+  "api-contract-review",
+  "customer-pain-map",
+  "internal-link-audit",
+  "api-handoff",
+  "readme-brief",
+  "flow-ux-budget",
+  "happy-path-audit",
+  "a11y-snapshot-review",
+  "devtools-observation-triage",
+  "devtools-connection-triage",
 ] as const;
 const enabledFixturePolicy = new Set(["fixture.read"]);
 const samplePath = (id: string) => fileURLToPath(new URL(`../samples/${id}/1.0.0`, import.meta.url));
