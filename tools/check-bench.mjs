@@ -5,7 +5,7 @@
  * Zero-dependency benchmark budget verifier (`tools/check-bench.mjs`).
  *
  * Runs deterministic hot-path micro-benchmarks across `@open-instinct/perf`,
- * `@open-instinct/language-ux`, and `@open-instinct/agent-orchestra` (using fake clocks
+ * `@open-instinct/language-ux`, `@open-instinct/agent-orchestra`, and other first-party packages (using fake clocks
  * where async timers are involved), compares measured `meanMs` / `p99Ms` against
  * `bench/budgets.json`, prints a Markdown/table summary, and exits non-zero if any
  * metric regresses beyond `budget * (1 + tolerance)`.
@@ -40,6 +40,7 @@ import { createCatalog, MockCatalogTransport, OwnerDecisionService, PLACEHOLDER_
 import { ToolCatalog } from "../packages/tool-catalog/dist/index.js";
 import { MemoryStore, recallPlainMemory, serializePlainMemory } from "../packages/memory-evolve/dist/index.js";
 import { createBrowserInspectTool, createDocsLookupTool, createUiAssertTool, InMemoryDocsIndex, MockBrowserAdapter } from "../packages/tool-runtime/dist/index.js";
+import { ToolAuditRedactor } from "../packages/audit-redaction/dist/index.js";
 import { ApiConsolePort, renderConsole } from "../packages/web-console/dist/index.js";
 
 import { parseChatStream } from "../packages/http-adapters/dist/index.js";
@@ -367,6 +368,27 @@ export async function runCoreBenchSuite(bench = new MicroBench({ iterations: 80,
   bench.add("toolRuntime.browserInspect.100_elements", () => browserInspect.execute({ query: "fixture", limit: 50 }, toolContext));
   bench.add("toolRuntime.uiAssert.20x100", () => uiAssert.execute({ assertions }, toolContext));
 
+  const auditRedactor = new ToolAuditRedactor();
+  const benchmarkSensitiveValue = "local benchmark placeholder value";
+  const releaseBenchmarkSensitiveValue = auditRedactor.registerSensitiveValue(benchmarkSensitiveValue);
+  const auditEntryFixture = {
+    callId: "call-fixture",
+    toolName: "fixture.lookup",
+    principalId: "fixture-owner",
+    argsSummary: {
+      query: "local documentation lookup",
+      apiKey: "placeholder-only field value",
+      nested: { Authorization: "fixture header placeholder", note: `contains ${benchmarkSensitiveValue}` },
+      flags: ["read-only", "fixture"],
+    },
+    reason: "fixture audit entry",
+  };
+  bench.add("toolRuntime.auditRedaction.12_fields", () => {
+    const safe = auditRedactor.redactValue(auditEntryFixture);
+    if (JSON.stringify(safe).includes(benchmarkSensitiveValue)) throw new Error("audit-redaction benchmark leaked its fixture value");
+    return safe;
+  }, { iterations: 120, warmupIterations: 30 });
+
   const memoryNow = new Date("2026-11-27T10:00:00.000Z");
   const memoryStore = new MemoryStore({ now: () => memoryNow });
   for (let i = 0; i < 100; i++) memoryStore.add({ category: "preference", key: `fixture_${i}`, value: `Prefers window seat for local fixture ${i}`,
@@ -450,7 +472,9 @@ export async function runCoreBenchSuite(bench = new MicroBench({ iterations: 80,
     checkpoint.writeSnapshot();
     for (let i = 0; i < 5; i++) checkpoint.append([row]);
     bench.add("outcomeLedger.replay.snapshot_plus_5", () => new OutcomeLedger({ journal: checkpoint }));
-    return await bench.run();
+    const results = await bench.run();
+    releaseBenchmarkSensitiveValue();
+    return results;
   } finally {
     fs.rmSync(journalDir, { recursive: true, force: true });
     for (const directory of stateLoadDirectories) fs.rmSync(directory, { recursive: true, force: true });
