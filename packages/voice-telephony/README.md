@@ -19,7 +19,8 @@ Hexagonal ports, deterministic fakes, strict policy gate, and `CallSession` stat
    - Per-call USD budget & max-duration hard cutoffs, redacted phone/PII audit log, and global `VoiceKillSwitch` terminating all active sessions immediately
 3. **`CallSession` State Machine (`src/call-session.ts`)**
    - Deterministic lifecycle (`pending_approval` -> `approved` -> `dialing` -> `identifying` -> `awaiting_recording_consent` -> `active` -> `completed` / `terminated_kill_switch` / `terminated_budget` / `terminated_policy`)
-   - Sub-budget turn-taking (`handleUserSpeechEnd` -> `SttPort` -> agent handler -> `TtsPort` -> `TelephonyPort`) and immediate barge-in cancellation (`handleBargeIn`) when `VadPort` detects callee speech mid-playback.
+   - Sub-budget turn-taking (`handleCalleeUtterance`: `SttPort` -> agent handler -> `TtsPort` -> `TelephonyPort`) and immediate barge-in cancellation when `VadPort` detects callee speech mid-playback.
+   - Optional `VoiceProviderRouterPort` captures one STT/TTS pair for an entire turn; the in-memory `FakeVoiceProviderRouter` can swap pairs between turns and records the selected provider ID alongside deterministic latency. A fake-clock regression verifies the 185 ms and 110 ms provider-specific turn paths; no live provider or service is called.
 
 ## Permissive Prior Art Cited (Ideas Only, Zero Copied Code)
 

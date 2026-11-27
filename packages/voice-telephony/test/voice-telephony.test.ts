@@ -8,6 +8,7 @@ import {
   FakeTtsAdapter,
   FakeVadAdapter,
   FakeVoiceClock,
+  FakeVoiceProviderRouter,
   RedactedVoiceAuditLog,
   VoiceKillSwitch,
   VoicePolicyGate,
@@ -48,7 +49,7 @@ function createHarness(options?: {
   const killSwitch = new VoiceKillSwitch();
   const auditLog = new RedactedVoiceAuditLog();
 
-  const createSession = (planOverrides: Partial<OutboundCallPlan> = {}) => {
+  const createSession = (planOverrides: Partial<OutboundCallPlan> = {}, voiceProviderRouter?: FakeVoiceProviderRouter) => {
     const plan: OutboundCallPlan = {
       callId: planOverrides.callId ?? "call-101",
       toE164: planOverrides.toE164 ?? "+201012345678",
@@ -77,6 +78,7 @@ function createHarness(options?: {
       policyGate,
       killSwitch,
       auditLog,
+      ...(voiceProviderRouter ? { voiceProviderRouter } : {}),
       agentHandler: async () => {
         await clock.sleep(options?.agentDelayMs ?? 80);
         return {
@@ -261,6 +263,25 @@ describe("Zero voice payments, budgets, redacted audit log, kill switch, and fak
     await h2.killSwitch.engage("owner_pressed_stop");
     expect(sKill.state).toBe("terminated_kill_switch");
     expect(h2.telephony.legs.get("call-kill")!.connected).toBe(false);
+  });
+
+  it("swaps fake STT/TTS providers atomically between turns and records provider-specific latency", async () => {
+    const h = createHarness();
+    const first = { providerId: "fixture-a", stt: h.stt, tts: h.tts };
+    const second = { providerId: "fixture-b", stt: new FakeSttAdapter(h.clock, { processingDelayMs: 10 }),
+      tts: new FakeTtsAdapter(h.clock, { firstChunkDelayMs: 15, interChunkDelayMs: 3 }) };
+    const providers = new FakeVoiceProviderRouter(first);
+    const session = h.createSession({ callId: "call-provider-swap" }, providers);
+    session.submitOwnerApproval("V4P8", "approve V4P8");
+    await session.startOutboundCall();
+
+    const beforeSwap = await session.handleCalleeUtterance([makeSpeechFrame(1, "First fixture turn")]);
+    expect(beforeSwap.speechEndToFirstAudioMs).toBe(185);
+    providers.swap(second);
+    const afterSwap = await session.handleCalleeUtterance([makeSpeechFrame(2, "Second fixture turn")]);
+    expect(afterSwap.speechEndToFirstAudioMs).toBe(110);
+    expect(session.turnLatencies.map(turn => turn.providerId)).toEqual(["fixture-a", "fixture-b"]);
+    expect(providers.swapHistory).toEqual(["fixture-a", "fixture-b"]);
   });
 
   it("meets fake-clock turn-taking (<350ms speech-end-to-first-audio) and barge-in (<50ms stop) latency budgets", async () => {

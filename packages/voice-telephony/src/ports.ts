@@ -46,6 +46,16 @@ export interface TtsPort {
   ): AsyncIterable<TtsAudioChunk>;
 }
 
+/** A coherent STT/TTS selection captured once per call turn. */
+export interface VoiceProviderSelection {
+  readonly providerId: string;
+  readonly stt: SttPort;
+  readonly tts: TtsPort;
+}
+export interface VoiceProviderRouterPort {
+  current(): VoiceProviderSelection;
+}
+
 export type VadEventType = "speech_started" | "speech_ended" | "silence";
 
 export interface VadDecision {

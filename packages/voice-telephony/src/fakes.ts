@@ -13,6 +13,8 @@ import type {
   VadDecision,
   VadPort,
   VoiceClock,
+  VoiceProviderRouterPort,
+  VoiceProviderSelection,
 } from "./ports.js";
 
 /**
@@ -42,6 +44,33 @@ export class FakeVoiceClock implements VoiceClock {
   public async sleep(ms: number): Promise<void> {
     this.advance(ms);
     await Promise.resolve();
+  }
+}
+
+/** In-memory provider selector for tests; swaps only the pair used by subsequent turns. */
+export class FakeVoiceProviderRouter implements VoiceProviderRouterPort {
+  private active: VoiceProviderSelection;
+  public readonly swapHistory: string[];
+
+  constructor(initial: VoiceProviderSelection) {
+    this.active = this.snapshot(initial);
+    this.swapHistory = [this.active.providerId];
+  }
+
+  public current(): VoiceProviderSelection { return this.active; }
+
+  public swap(next: VoiceProviderSelection): void {
+    this.active = this.snapshot(next);
+    this.swapHistory.push(this.active.providerId);
+  }
+
+  private snapshot(selection: VoiceProviderSelection): VoiceProviderSelection {
+    if (!selection || typeof selection.providerId !== "string" || !/^[A-Za-z0-9._-]{1,80}$/.test(selection.providerId) ||
+        !selection.stt || typeof selection.stt.transcribeUtterance !== "function" ||
+        !selection.tts || typeof selection.tts.synthesizeStream !== "function") {
+      throw new TypeError("Invalid fake voice provider selection");
+    }
+    return Object.freeze({ providerId: selection.providerId, stt: selection.stt, tts: selection.tts });
   }
 }
 

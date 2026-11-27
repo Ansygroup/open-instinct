@@ -18,6 +18,8 @@ import type {
   TtsPort,
   VadPort,
   VoiceClock,
+  VoiceProviderRouterPort,
+  VoiceProviderSelection,
 } from "./ports.js";
 
 export type CallSessionState =
@@ -35,6 +37,7 @@ export type CallSessionState =
 
 export interface TurnLatencyRecord {
   readonly turnIndex: number;
+  readonly providerId: string;
   /** Simulated ms from user speech-end to first TTS audio chunk played on telephony leg. */
   readonly speechEndToFirstAudioMs: number;
   readonly totalTurnMs: number;
@@ -54,6 +57,8 @@ export interface CallSessionDeps {
   readonly clock: VoiceClock;
   readonly stt: SttPort;
   readonly tts: TtsPort;
+  /** Optional atomic selector; one provider pair is captured for the entire conversational turn. */
+  readonly voiceProviderRouter?: VoiceProviderRouterPort;
   readonly vad: VadPort;
   readonly telephony: TelephonyPort;
   readonly policyGate: VoicePolicyGate;
@@ -103,6 +108,10 @@ export class CallSession {
 
   public get costUsd(): number {
     return this.accruedCostUsd;
+  }
+
+  private currentVoiceProviders(): VoiceProviderSelection {
+    return this.deps.voiceProviderRouter?.current() ?? { providerId: "default", stt: this.deps.stt, tts: this.deps.tts };
   }
 
   public submitOwnerApproval(
@@ -204,7 +213,7 @@ export class CallSession {
     if (this.currentState !== "awaiting_recording_consent") {
       throw new Error(`Cannot resolve recording consent in state '${this.currentState}'`);
     }
-    const seg = await this.deps.stt.transcribeUtterance(calleeFrames, {
+    const seg = await this.currentVoiceProviders().stt.transcribeUtterance(calleeFrames, {
       localeHint: this.plan.locale,
     });
     const decision = parseCalleeRecordingConsent(seg.text);
@@ -271,8 +280,9 @@ export class CallSession {
       return { completed: false, state: this.currentState };
     }
 
+    const providers = this.currentVoiceProviders();
     const speechEndMs = this.deps.clock.nowMs();
-    const sttSeg = await this.deps.stt.transcribeUtterance(utteranceFrames, {
+    const sttSeg = await providers.stt.transcribeUtterance(utteranceFrames, {
       localeHint: this.plan.locale,
     });
 
@@ -303,7 +313,7 @@ export class CallSession {
       return { completed: false, state: this.currentState };
     }
 
-    const firstAudioPlayedAtMs = await this.speakText(reply.replyText);
+    const firstAudioPlayedAtMs = await this.speakText(reply.replyText, undefined, providers.tts);
     const turnDoneMs = this.deps.clock.nowMs();
     const speechEndToFirstAudioMs =
       firstAudioPlayedAtMs !== undefined
@@ -312,6 +322,7 @@ export class CallSession {
 
     this.turnLatencies.push({
       turnIndex: this.turnCounter,
+      providerId: providers.providerId,
       speechEndToFirstAudioMs,
       totalTurnMs: turnDoneMs - speechEndMs,
     });
@@ -356,13 +367,14 @@ export class CallSession {
   private async speakText(
     text: string,
     onChunkHook?: (chunkIndex: number) => Promise<void>,
+    ttsPort: TtsPort = this.currentVoiceProviders().tts,
   ): Promise<number | undefined> {
     const abortCtrl = new AbortController();
     this.activePlaybackAbort = abortCtrl;
     let firstChunkPlayedAtMs: number | undefined;
 
     try {
-      for await (const chunk of this.deps.tts.synthesizeStream(text, {
+      for await (const chunk of ttsPort.synthesizeStream(text, {
         locale: this.plan.locale,
         signal: abortCtrl.signal,
       })) {

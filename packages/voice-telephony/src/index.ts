@@ -13,6 +13,8 @@ export type {
   VadEventType,
   VadPort,
   VoiceClock,
+  VoiceProviderRouterPort,
+  VoiceProviderSelection,
 } from "./ports.js";
 
 export {
@@ -21,6 +23,7 @@ export {
   FakeTtsAdapter,
   FakeVadAdapter,
   FakeVoiceClock,
+  FakeVoiceProviderRouter,
   type FakeCallLegRecord,
 } from "./fakes.js";
 
