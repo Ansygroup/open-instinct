@@ -44,6 +44,14 @@
     "skillLab.compare.10_pairs": {
       "maxMeanMs": 1,
       "maxP95Ms": 2
+    },
+    "apiMcp.list.20_tools": {
+      "maxMeanMs": 0.15,
+      "maxP95Ms": 0.4
+    },
+    "webConsole.render.20_agents": {
+      "maxMeanMs": 0.15,
+      "maxP95Ms": 0.4
     }
   }
 }

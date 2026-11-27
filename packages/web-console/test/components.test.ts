@@ -1,0 +1,45 @@
+import { expect, it } from "vitest";
+import { type ConsoleState, MockConsolePort, renderAgentGraph, renderChat, renderConsole, renderInbox, renderMemory, renderTimeline } from "../src/index.js";
+
+const fixture: ConsoleState = {
+  chat: [{ speaker: "Owner", text: "<img src=x>" }], agents: [{ id: "worker", parentId: "lead", state: "waiting" }],
+  timeline: [{ at: "12:00", event: "Draft reviewed" }], memory: [{ note: "Draft format", why: "Owner correction" }],
+  approvals: [{ id: 'a"', label: "Review draft" }], permissions: [{ id: "p", label: "Read fixtures" }],
+};
+it("chat escapes markup and exposes a local form", () => {
+  const result = renderChat(fixture, "en");
+  expect(result).toContain("&lt;img src=x&gt;");
+  expect(result).not.toContain("<img");
+  expect(result).toContain("data-chat");
+});
+it("graph and timeline show the relationship and ordered run events", () => {
+  expect(renderAgentGraph(fixture, "en")).toContain("lead → <strong>worker</strong> (waiting)");
+  expect(renderTimeline(fixture, "en")).toContain("<time>12:00</time> Draft reviewed");
+});
+it("why-trace and inbox render explanations and scoped action IDs", () => {
+  expect(renderMemory(fixture, "en")).toContain("<summary>Draft format</summary>Owner correction");
+  const result = renderInbox(fixture, "en");
+  expect(result).toContain('data-action="approve" data-id="a&quot;"');
+  expect(result).toContain('data-action="reject"');
+  expect(result).toContain('data-action="revoke" data-id="p"');
+});
+it("locale switcher renders translated labels and selection", () => {
+  const result = renderConsole(fixture, "es");
+  expect(result).toContain('value="es" selected');
+  expect(result).toContain("Permisos");
+  expect(result).toContain('lang="es"');
+});
+it("fixture port pushes graph changes and logs local inbox actions; unsubscribe stops updates", () => {
+  const port = new MockConsolePort(fixture);
+  const seen: ConsoleState[] = [];
+  const stop = port.subscribe(value => seen.push(value));
+  port.publish({ ...fixture, agents: [{ id: "lead", state: "done" }] });
+  port.dispatch({ kind: "approve", id: 'a"' });
+  stop();
+  port.dispatch({ kind: "revoke", id: "p" });
+  expect(seen).toHaveLength(2);
+  expect(seen[0]?.agents[0]?.state).toBe("done");
+  expect(seen[1]?.approvals).toEqual([]);
+  expect(port.actions).toHaveLength(2);
+  expect(port.snapshot().permissions).toEqual([]);
+});

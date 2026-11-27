@@ -31,6 +31,9 @@ import { OutcomeLedger, SelfAuditVerifier } from "../packages/outcome-ledger/dis
 import { RegretVetoPredictor } from "../packages/regret-model/dist/index.js";
 import { SkillLab } from "../packages/skill-lab/dist/index.js";
 
+import { createCatalog, MockCatalogTransport, PLACEHOLDER_BEARER } from "../packages/api-mcp/dist/index.js";
+import { renderConsole } from "../packages/web-console/dist/index.js";
+
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_BUDGET_PATH = path.join(REPO_ROOT, "bench", "budgets.json");
 
@@ -227,6 +230,15 @@ export async function runCoreBenchSuite() {
       instructionsMarkdown: "Summarize", triggerDescription: "fixture", requiredCapabilities: [] });
     return lab.evaluateCandidateAB({ skill, episodes });
   });
+
+  const tools = Array.from({ length: 20 }, (_, i) => ({ name: `fixture-${i}`, description: "Local fixture", inputSchema: { type: "object" } }));
+  const mockCatalog = new MockCatalogTransport(createCatalog(tools));
+  const request = { method: "GET", path: "/tools", authorization: `Bearer ${PLACEHOLDER_BEARER}` };
+  bench.add("apiMcp.list.20_tools", () => mockCatalog.request(request));
+
+  const agents = Array.from({ length: 20 }, (_, i) => ({ id: `worker-${i}`, state: "waiting", parentId: "lead" }));
+  const view = { chat: [], agents, timeline: [], memory: [], approvals: [], permissions: [] };
+  bench.add("webConsole.render.20_agents", () => renderConsole(view));
 
   return bench.run();
 }
