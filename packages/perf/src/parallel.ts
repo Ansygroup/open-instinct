@@ -1,4 +1,5 @@
 // Copyright (c) the project owner
+import { Worker } from "node:worker_threads";
 
 /**
  * Clock interface compatible with SystemClock, performance.now(), and deterministic FakeClock.
@@ -261,11 +262,100 @@ export class ConcurrencyLimiter {
   }
 }
 
-export interface ParallelToolTask<T = unknown> {
+export interface IsolatedToolWorker {
+  /** Absolute file: URL of a trusted module containing the tool implementation. */
+  moduleUrl: string;
+  /** Named export called with the structured-cloneable input in the worker thread. */
+  exportName: string;
+  input?: unknown;
+}
+
+interface ParallelToolTaskBase {
   id: string;
   toolName: string;
   timeoutMs?: number;
-  execute: (ctx: { signal: AbortSignal }) => Promise<T>;
+}
+
+/** Callback tasks are cooperative; module-backed tasks run in a disposable worker that can be hard-terminated. */
+export type ParallelToolTask<T = unknown> = ParallelToolTaskBase & (
+  | { execute: (ctx: { signal: AbortSignal }) => Promise<T>; worker?: never }
+  | { worker: IsolatedToolWorker; execute?: never }
+);
+
+const isolatedWorkerBootstrap = `
+const { parentPort, workerData } = require("node:worker_threads");
+(async () => {
+  try {
+    const module = await import(workerData.moduleUrl);
+    const execute = module[workerData.exportName];
+    if (typeof execute !== "function") throw new TypeError("Isolated tool export is not callable");
+    const value = await execute(workerData.input);
+    parentPort.postMessage({ ok: true, value });
+  } catch (error) {
+    parentPort.postMessage({ ok: false, error: {
+      name: error && typeof error.name === "string" ? error.name : "Error",
+      message: error && typeof error.message === "string" ? error.message : String(error),
+    } });
+  }
+})();
+`;
+
+function executeIsolatedTool<T>(task: IsolatedToolWorker, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(abortError(signal));
+  let moduleUrl: string;
+  try {
+    const url = new URL(task.moduleUrl);
+    if (url.protocol !== "file:") throw new TypeError("Isolated tool modules must use a file: URL");
+    if (!task.exportName) throw new TypeError("Isolated tool export name is required");
+    moduleUrl = url.href;
+  } catch (error) { return Promise.reject(error); }
+
+  const worker = new Worker(isolatedWorkerBootstrap, {
+    eval: true,
+    workerData: { moduleUrl, exportName: task.exportName, input: task.input },
+  });
+  return new Promise<T>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      signal.removeEventListener("abort", onAbort);
+      worker.removeListener("message", onMessage);
+      worker.removeListener("error", onError);
+      worker.removeListener("exit", onExit);
+    };
+    const terminateThen = (settle: () => void) => {
+      if (settled) return;
+      settled = true;
+      signal.removeEventListener("abort", onAbort);
+      void worker.terminate().then(() => { cleanup(); settle(); }, error => { cleanup(); reject(error); });
+    };
+    const fail = (error: Error) => terminateThen(() => reject(error));
+    const onMessage = (message: unknown) => {
+      if (!message || typeof message !== "object" || !("ok" in message) || typeof message.ok !== "boolean") {
+        fail(new Error("Invalid isolated tool worker response"));
+        return;
+      }
+      const reply = message as { ok: boolean; value?: T; error?: { name?: unknown; message?: unknown } };
+      if (reply.ok) terminateThen(() => resolve(reply.value as T));
+      else {
+        const error = new Error(typeof reply.error?.message === "string" ? reply.error.message : "Isolated tool failed");
+        if (typeof reply.error?.name === "string") error.name = reply.error.name;
+        fail(error);
+      }
+    };
+    const onError = (error: Error) => fail(error);
+    const onExit = (code: number) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      reject(new Error(`Isolated tool worker exited without a result (code ${code})`));
+    };
+    const onAbort = () => fail(abortError(signal));
+    worker.on("message", onMessage);
+    worker.once("error", onError);
+    worker.once("exit", onExit);
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
+  });
 }
 
 export type ParallelToolItemResult<T = unknown> =
@@ -316,7 +406,9 @@ export async function runParallelTools<T = unknown>(
           if (hasDeadline) void clock.sleep(timeoutMs, controller.signal, { unref: true }).then(expire).catch(() => {});
 
           try {
-            const value = await task.execute({ signal: controller.signal });
+            const value = task.worker
+              ? await executeIsolatedTool<T>(task.worker, controller.signal)
+              : await task.execute({ signal: controller.signal });
             // The timer callback can be delayed or the task can ignore its signal.
             if (hasDeadline && clock.nowMs() - start >= timeoutMs) expire();
             controller.signal.throwIfAborted();

@@ -1,6 +1,7 @@
 // Copyright (c) the project owner
 
-import { describe, expect, it } from "vitest";
+import { Worker } from "node:worker_threads";
+import { describe, expect, it, vi } from "vitest";
 import {
   BackpressureStream,
   ConcurrencyLimiter,
@@ -327,6 +328,33 @@ describe("MicroBench & evaluateBenchBudgets", () => {
     expect(fail).toHaveLength(2);
     expect(fail.map((v) => v.field)).toEqual(["meanMs", "missing"]);
   });
+});
+
+it("executes module-backed tools in a disposable worker and returns structured-clone results", async () => {
+  const task = {
+    id: "echo",
+    toolName: "fixture.echo",
+    worker: { moduleUrl: new URL("./fixtures/isolation-tools.mjs", import.meta.url).href, exportName: "echo", input: { value: 42 } },
+    execute: async () => { throw new Error("module worker was not used"); },
+  } as unknown as Parameters<typeof runParallelTools>[0][number];
+  const batch = await runParallelTools([task], { concurrency: 1 });
+  expect(batch.results[0]).toMatchObject({ id: "echo", toolName: "fixture.echo", status: "ok", value: { value: 42 } });
+});
+
+it("hard-terminates a hung tool worker at its timeout", async () => {
+  const terminate = vi.spyOn(Worker.prototype, "terminate");
+  const task = {
+    id: "hung-worker",
+    toolName: "fixture.hang",
+    timeoutMs: 100,
+    worker: { moduleUrl: new URL("./fixtures/isolation-tools.mjs", import.meta.url).href, exportName: "hang", input: null },
+    execute: async () => { throw new Error("module worker was not used"); },
+  } as unknown as Parameters<typeof runParallelTools>[0][number];
+  try {
+    const batch = await runParallelTools([task], { concurrency: 1 });
+    expect(batch.results[0]).toMatchObject({ id: "hung-worker", toolName: "fixture.hang", status: "timed_out" });
+    expect(terminate).toHaveBeenCalledTimes(1);
+  } finally { terminate.mockRestore(); }
 });
 
 it("does not accept late noncooperative tool results or release their concurrency slot early", async () => {

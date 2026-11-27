@@ -200,6 +200,14 @@ export async function runCoreBenchSuite(bench = new MicroBench({ iterations: 80,
     if (results.filter(row => row.status === "rejected").length !== 64 || limiter.pendingCount() !== 0) throw new Error("concurrency waiter cleanup failed");
   }, { iterations: 30, warmupIterations: 8 });
 
+  const isolatedWorkerModule = new URL("../packages/perf/test/fixtures/isolation-tools.mjs", import.meta.url).href;
+  bench.add("perf.isolatedWorker.echo", async () => {
+    const batch = await runParallelTools([{ id: "bench-worker", toolName: "fixture.echo", timeoutMs: 2_000,
+      worker: { moduleUrl: isolatedWorkerModule, exportName: "echo", input: { fixture: true } } }], { concurrency: 1 });
+    const result = batch.results[0];
+    if (!result || result.status !== "ok" || JSON.stringify(result.value) !== '{"fixture":true}') throw new Error("isolated worker result failed");
+  }, { iterations: 12, warmupIterations: 3 });
+
   // 7. owner-policy hot-path evaluate() with 20 scoped rules + overrides
   const policyStore = new OwnerPolicyStore({ nowMs: () => 50_000 });
   for (let i = 0; i < 20; i++) {

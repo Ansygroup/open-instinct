@@ -133,6 +133,10 @@
       "maxMeanMs": 3,
       "maxP95Ms": 8
     },
+    "perf.isolatedWorker.echo": {
+      "maxMeanMs": 100,
+      "maxP95Ms": 250
+    },
     "superCli.stateLoad.1000_audit_rows": {
       "maxMeanMs": 25,
       "maxP95Ms": 50
