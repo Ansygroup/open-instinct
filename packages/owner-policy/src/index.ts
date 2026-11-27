@@ -6,6 +6,7 @@ export {
   type AlwaysOnObservabilitySettings,
   type ExecSandboxSettings,
   type GateDecisionEffect,
+  type LiveEvaluationSettings,
   type OwnerPolicyAuditEntry,
   type OwnerPolicyPatch,
   type OwnerPolicySettings,

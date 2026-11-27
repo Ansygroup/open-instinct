@@ -58,6 +58,15 @@ export interface RegretModelFloorSettings {
   readonly vetoThreshold: number;
 }
 
+export interface LiveEvaluationSettings {
+  readonly enabled: boolean;
+  readonly shadowEnabled: boolean;
+  readonly maxSpendMicros: number;
+  readonly maxTasks: number;
+  readonly maxConcurrency: number;
+  readonly expiresAtMs: number | null;
+}
+
 export interface AlwaysOnObservabilitySettings {
   readonly auditLoggingEnabled: true;
   readonly ledgerEnabled: true;
@@ -90,6 +99,7 @@ export interface OwnerPolicySettings {
   readonly toolRuntime: ToolRuntimePolicySettings;
   readonly permissionBroker: PermissionBrokerSettings;
   readonly regretModel: RegretModelFloorSettings;
+  readonly liveEval: LiveEvaluationSettings;
   /** Non-negotiable observability invariants: ledger, verification, and audit logging stay ON. */
   readonly observability: AlwaysOnObservabilitySettings;
   readonly toolOverrides: Readonly<Record<string, GateDecisionEffect>>;
@@ -146,6 +156,7 @@ export const AUTONOMOUS_OWNER_POLICY_DEFAULTS: OwnerPolicySettings = Object.free
     hardAskAboveUsd: null,
     vetoThreshold: 0.75,
   },
+  liveEval: { enabled: false, shadowEnabled: false, maxSpendMicros: 0, maxTasks: 20, maxConcurrency: 2, expiresAtMs: null },
   observability: {
     auditLoggingEnabled: true as const,
     ledgerEnabled: true as const,
@@ -211,6 +222,7 @@ export interface OwnerPolicyPatch {
   };
   readonly permissionBroker?: Partial<PermissionBrokerSettings>;
   readonly regretModel?: Partial<RegretModelFloorSettings>;
+  readonly liveEval?: Partial<LiveEvaluationSettings>;
 }
 
 function matchesRuleScope(rule: ScopedPolicyRule, q: PolicyQueryInput): boolean {
@@ -377,6 +389,12 @@ export class OwnerPolicyStore {
       ...(patch.regretModel ?? {}),
     };
 
+    const liveEval = { ...this.state.liveEval, ...(patch.liveEval ?? {}) };
+    if (typeof liveEval.enabled !== "boolean" || typeof liveEval.shadowEnabled !== "boolean" ||
+        [liveEval.maxSpendMicros, liveEval.maxTasks, liveEval.maxConcurrency].some(n => !Number.isSafeInteger(n) || n < 0) ||
+        liveEval.maxConcurrency < 1 || (liveEval.expiresAtMs !== null && (!Number.isSafeInteger(liveEval.expiresAtMs) || liveEval.expiresAtMs < 1))) {
+      throw new Error("Invalid live evaluation settings");
+    }
     if (!Number.isFinite(nextRegretModel.vetoThreshold) || nextRegretModel.vetoThreshold < 0 || nextRegretModel.vetoThreshold > 1) {
       throw new Error("Invalid owner veto threshold");
     }
@@ -388,6 +406,7 @@ export class OwnerPolicyStore {
       toolRuntime: nextToolRuntime,
       permissionBroker: nextPermissionBroker,
       regretModel: nextRegretModel,
+      liveEval,
       // Observability ALWAYS stays ON
       observability: {
         auditLoggingEnabled: true,

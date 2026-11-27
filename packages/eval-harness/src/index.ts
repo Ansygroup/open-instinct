@@ -34,3 +34,5 @@ export {
 } from "./compare-and-report.js";
 
 export * from "./shadow.js";
+
+export * from "./live-eval-safety.js";

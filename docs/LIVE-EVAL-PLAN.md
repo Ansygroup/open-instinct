@@ -8,7 +8,7 @@ Invite the owner and at most two explicitly consenting participants. The owner s
 
 Before reading any live item, record explicit consent for the task categories, data fields, primary and shadow destinations, estimated spend, and retention. Participants can decline or withdraw without their data being substituted from another source. If fewer than the planned number participate, report the actual sample size and limits; do not make a broad effectiveness claim from this cohort.
 
-## Owner controls (proposed, not implemented as live settings)
+## Owner controls (local gate implemented; live integration not enabled)
 
 | Control | Pilot setting |
 | --- | --- |
@@ -18,7 +18,7 @@ Before reading any live item, record explicit consent for the task categories, d
 | `liveEval.taskLimit`, `liveEval.expiresAt`, `liveEval.maxUsd`, `liveEval.maxConcurrency` | At most 20 tasks, expires within seven days, zero spend until the owner sets an explicit cap, concurrency no higher than 2. Reserve estimated spend before issuing a paired request. |
 | `liveEval.retentionDays`, `liveEval.killSwitch` | Short local retention (default seven days) and immediate stop; revocation blocks new reads and model sends, and cancels in-flight work where possible. |
 
-The existing configurable approval defaults do not enroll anyone in the pilot. Keep the ledger, verification, and audit enabled. Require a trusted owner identity for enrollment and for any scope change; do not infer consent from a token appearing in a sample or from an ordinary approval click.
+Round 7 provides a transport-free gate in `eval-harness`, audited policy settings for opt-in, shadow, expiry, budget, task cap and concurrency, and in-memory grants, settlements and withdrawal. Corpus, provider and fields are bound by a consent record. The host is still responsible for authenticating that record, periodic `tick()` calls, forwarding abort signals, durable consent state, enforcing retention, and operating the pilot. The rule-based redactor handles common patterns, not arbitrary PII or adversarial text; keep human preview. The existing configurable approval defaults do not enroll anyone in the pilot. Keep the ledger, verification, and audit enabled. Require a trusted owner identity for enrollment and for any scope change; do not infer consent from a token appearing in a sample or from an ordinary approval click.
 
 ## Data handling and shadow mode
 

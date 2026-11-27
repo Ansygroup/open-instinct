@@ -96,6 +96,10 @@
     "pluginSkills.signaturePayload": {
       "maxMeanMs": 0.18,
       "maxP95Ms": 0.5
+    },
+    "evalHarness.redact.fixture": {
+      "maxMeanMs": 0.2,
+      "maxP95Ms": 0.6
     }
   }
 }

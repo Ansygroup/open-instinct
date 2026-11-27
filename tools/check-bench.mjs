@@ -37,7 +37,7 @@ import { ApiConsolePort, renderConsole } from "../packages/web-console/dist/inde
 
 import { parseChatStream } from "../packages/http-adapters/dist/index.js";
 
-import { ContentHashArtifactStore, shadowModel } from "../packages/eval-harness/dist/index.js";
+import { ContentHashArtifactStore, redactEvaluationFields, shadowModel } from "../packages/eval-harness/dist/index.js";
 
 import { loadSkillPlugin, skillSignaturePayload } from "../packages/plugin-skills/dist/index.js";
 
@@ -288,6 +288,9 @@ export async function runCoreBenchSuite() {
 
   const sample = path.join(REPO_ROOT, "packages/plugin-skills/samples/meeting-notes/1.1.0");
   bench.add("pluginSkills.load.fixture", () => loadSkillPlugin(sample), { iterations: 100, warmupIterations: 20 });
+
+  const redactionFixture = { title: "Fixture title", body: "fixture@example.invalid +1 (202) 555-0111 https://example.invalid record_id:fixture-42 ".repeat(8), internal: "discard" };
+  bench.add("evalHarness.redact.fixture", () => redactEvaluationFields(redactionFixture));
 
   const signingFiles = ["manifest.json", "entry.json", "tests.json"].map(name => fs.readFileSync(path.join(sample, name), "utf8"));
   const signingManifest = JSON.parse(signingFiles[0]);
