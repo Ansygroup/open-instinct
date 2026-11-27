@@ -9,3 +9,9 @@
   - `skills/unhappy-paths/SKILL.md` — SHA-256 `2a4ae3a75d13c316379f83ba0f7da85da2e3d23073dd5236e68f4aa3ecaaed79` → `packages/plugin-skills/samples/unhappy-paths/1.0.0/` (adapted; original retained verbatim here).
 
 The selected JSON packages are inert synthetic fixtures. They contain no executable code, provider credentials, user research, or live service calls. Every adapted sample is marked “Modified for open-instinct” in its own README.
+
+## Round 16 source selections
+
+- Selected files are retained verbatim under this folder; SHA-256 values and inert local sample IDs follow. No upstream implementation is executed.
+- `skills/flow-test/SKILL.md` — SHA-256 `03871fef9c897ffa341cdc327e5013451e752466c47a937b48b458b5a65d56a3` → `packages/plugin-skills/samples/flow-ux-budget/1.0.0/`; adapted as a fake-only `oi-skill-v1` fixture.
+- `skills/happy-path-audit/SKILL.md` — SHA-256 `6c21d9b943a50bd9d367ee39f08775da57bbc3afa39b59fef739e78e628b91d9` → `packages/plugin-skills/samples/happy-path-audit/1.0.0/`; adapted as a fake-only `oi-skill-v1` fixture.
