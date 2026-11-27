@@ -305,11 +305,20 @@ Reviewed OpenMausBot at `95f3c9f1628ce72b8b83373af7bfa46400f1c187`; its root Apa
 
 The exact per-file source dispositions are in [`VENDORING.md`](VENDORING.md); the [Round 15 local-check record](ROUND-15-LOCAL-CHECKS.md) separates supported-runtime evidence from the outstanding Context build. No full workspace suite or repository-wide typecheck was rerun. No push, deployment, live provider, broker, account or user data was used.
 
+## Round 16 Status — local-only skill and offline finance work
+
+| Part | Delivery | Focused evidence and boundary |
+| --- | --- | --- |
+| S — plugin skills | Added twelve inert JSON fixture adaptations from MIT/Apache-2.0 sources; source pins, files, hashes, license copies and no-copy dispositions are recorded in [`VENDORING.md`](VENDORING.md). | Node 22.19.0: package build and typecheck passed; **30/30 tests** passed. Fixtures use invented rows and `fixture.read`; no upstream handler, browser session or hosted service was run. |
+| F — finance helpers and integration | Extended the eight arbitrary-unit fixtures with original indicators, risk metrics, chronological splits, bounded paper-only accounting, close-signal/next-observed-open backtests and exact IPv4-loopback fixture reads. Added metadata-only tool manifests, fake-only flow dry-runs and an optional read-only finance summary/panel. | Five scoped package builds and typechecks passed; **82/82 tests** passed. Architecture passed for 35 packages / 222 source files / 203 edges / 9 rules; benchmarks passed 43/43; offline docs passed 29 pages / 197 links. No external finance data/feed, account, broker, provider or live execution path was used. |
+
+See the [Round 16 local-check record](ROUND-16-LOCAL-CHECKS.md) for commands and scope. This does not establish a full workspace test run or a successful whole-workspace typecheck: an earlier whole-workspace attempt exited 137 under the sandbox memory limit, and the Context package build remains unconfirmed. No push or deployment occurred.
+
 ---
 
 ## Prior Art and Ideas
 
-Most first-party packages in this repository are authored in clean TypeScript without external code. Round 11 adds one documented Apache-2.0 adaptation in `@open-instinct/audit-redaction`; Round 15 Part S adds ten inert MIT/Apache-2.0 plugin-skill fixture adaptations, and Part F's finance package contains only original synthetic data plus idea-only source references. Exact source files, commits, licenses, hashes and dispositions are recorded in [`docs/VENDORING.md`](./VENDORING.md), `third_party/` and root [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md). Strictly copyleft/GPL or unclear-license voice/SIP stacks (`OHF-Voice/piper1-gpl`, `pjsip/pjproject`, `asterisk/asterisk`, `signalwire/freeswitch`) remain **explicitly excluded** and are never depended upon or copied. The Round 9 research synthesis records 15 GitHub API license/star snapshots and the ideas taken or declined in [RESEARCH-ROUND-9.md](RESEARCH-ROUND-9.md); `NOASSERTION` and `null` are preserved verbatim rather than guessed.
+Most first-party packages in this repository are authored in clean TypeScript without external code. Round 11 adds one documented Apache-2.0 adaptation in `@open-instinct/audit-redaction`; Rounds 15 and 16 add twenty-two inert MIT/Apache-2.0 plugin-skill fixture adaptations. The finance package now contains eight original synthetic datasets and original offline compute helpers; its reviewed upstream finance projects remain ideas-only. Exact source files, commits, licenses, hashes and dispositions are recorded in [`docs/VENDORING.md`](./VENDORING.md), `third_party/` and root [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md). Strictly copyleft/GPL or unclear-license voice/SIP stacks (`OHF-Voice/piper1-gpl`, `pjsip/pjproject`, `asterisk/asterisk`, `signalwire/freeswitch`) remain **explicitly excluded** and are never depended upon or copied. The Round 9 research synthesis records 15 GitHub API license/star snapshots and the ideas taken or declined in [RESEARCH-ROUND-9.md](RESEARCH-ROUND-9.md); `NOASSERTION` and `null` are preserved verbatim rather than guessed.
 
 | Project | Repository URL | License | Ideas & Architectural Patterns Adapted |
 | :--- | :--- | :--- | :--- |

@@ -21,7 +21,7 @@ Layer 0: Pure Engines & Domain Ports    [language-ux, arabic-ux, memory-evolve,
                                          finance-fixtures]
 ```
 
-`@open-instinct/audit-redaction` and `@open-instinct/finance-fixtures` are zero-workspace-dependency leaves. The finance-fixtures package is immutable synthetic data only; it has no market-data or execution adapter. `@open-instinct/tool-runtime` consumes the redactor's bounded projection at the audit-write boundary; the redactor does not depend on tool execution or storage.
+`@open-instinct/audit-redaction` and `@open-instinct/finance-fixtures` remain zero-workspace-dependency leaves. `finance-fixtures` includes immutable synthetic records and original offline calculation helpers; its only optional network helper is an explicit IPv4-loopback server/client for those built-in fixtures. It has no provider, account, exchange, or broker adapter. Higher-level `tool-catalog`, `flows`, and `api-mcp` packages consume this leaf through declared workspace exports. `@open-instinct/tool-runtime` consumes the redactor's bounded projection at the audit-write boundary; the redactor does not depend on tool execution or storage.
 
 ## Declarative Boundary Rules
 
