@@ -1,6 +1,6 @@
 // Copyright (c) the project owner
 import { once } from "node:events";
-import { mkdirSync, openSync, closeSync, readFileSync, unlinkSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,7 +9,7 @@ import { createCatalog, listenLoopback, OwnerDecisionService, PLACEHOLDER_BEARER
 import { OrchestraEventLog } from "@open-instinct/agent-orchestra";
 import { Checkers, evaluateSuite } from "@open-instinct/eval-harness";
 import { AUTONOMOUS_OWNER_POLICY_DEFAULTS, OwnerPolicyStore, type OwnerPolicyAuditEntry, type OwnerPolicyPatch } from "@open-instinct/owner-policy";
-import { JsonlOutcomeJournal, OutcomeLedger } from "@open-instinct/outcome-ledger";
+import { JsonlOutcomeJournal, OutcomeLedger, type JournalRow } from "@open-instinct/outcome-ledger";
 import { SkillLab } from "@open-instinct/skill-lab";
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
@@ -37,19 +37,17 @@ form.addEventListener('submit', event => {
 });`;
 
 type Env = Readonly<Record<string, string | undefined>>;
-function lockWriter(directory: string): () => void {
-  mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const path = join(directory, ".writer-lock");
-  const fd = openSync(path, "wx", 0o600);
-  let released = false;
-  return () => { if (!released) { released = true; closeSync(fd); unlinkSync(path); } };
-}
-function openState(directory: string, writable: boolean) {
-  const journal = new JsonlOutcomeJournal(directory);
-  const before = new OutcomeLedger({ journal });
-  const policy = new OwnerPolicyStore({ replayAudit: before.auditRecords().filter((entry): entry is OwnerPolicyAuditEntry => "changeKind" in entry),
+function openState(directory: string, writable: boolean, journal = new JsonlOutcomeJournal(directory)) {
+  const rows: JournalRow[] = [];
+  const replayedPolicy: OwnerPolicyAuditEntry[] = [];
+  for (const row of journal.replay()) {
+    rows.push(row);
+    if (row.kind === "audit" && "changeKind" in row.entry) replayedPolicy.push(row.entry as OwnerPolicyAuditEntry);
+  }
+  const policy = new OwnerPolicyStore({ replayAudit: replayedPolicy,
     ...(writable ? { auditSink: (entry: OwnerPolicyAuditEntry) => journal.append([{ kind: "audit", entry }]) } : {}) });
-  const ledger = writable ? new OutcomeLedger({ journal, ownerPolicy: policy }) : before;
+  if (writable) rows.push(...policy.getAuditLog().slice(replayedPolicy.length).map(entry => ({ kind: "audit" as const, entry })));
+  const ledger = new OutcomeLedger({ journal, initialRows: rows, ...(writable ? { ownerPolicy: policy } : {}) });
   return { journal, ledger, policy };
 }
 function fixtureEvents(output: string, ms: number) {
@@ -67,9 +65,10 @@ function asset(contentType: string, body: string): CatalogResponse { return { st
 /** Starts only a fixture API/console and always binds loopback. Provider configuration is not consumed. */
 export function startFixtureServer({ directory, port, env }: { directory: string; port: number; env: Env }) {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error("Invalid loopback port");
-  const release = lockWriter(directory);
+  const journal = new JsonlOutcomeJournal(directory);
+  const release = journal.acquireWriterLease();
   try {
-    const { ledger } = openState(directory, true);
+    const { ledger } = openState(directory, true, journal);
     const lab = new SkillLab(ledger);
     if (!ledger.getTask(reviewId)) ledger.openTask({ taskId: reviewId, ownerId, requestText: "Review a packaged fixture skill" });
     let proposal: string | undefined;
@@ -79,7 +78,21 @@ export function startFixtureServer({ directory, port, env }: { directory: string
     }
     const bearer = env.OI_API_BEARER_TOKEN ?? PLACEHOLDER_BEARER;
     if (env.OI_API_OWNER_TOKEN === bearer) throw new Error("Use a distinct owner token");
-    const decidedApproval = () => ledger.auditRecords().some(entry => "kind" in entry && entry.kind === "owner.decision" && entry.details.id === fixtureApproval);
+    let summarizedAuditCount = -1;
+    let fixtureApprovalDecided = false;
+    let recentDecisionTimeline: Array<{ at: string; event: string }> = [];
+    const decisionSummary = () => {
+      const count = ledger.auditRecordCount();
+      if (count !== summarizedAuditCount) {
+        const decisions = ledger.auditRecords().filter(entry => "kind" in entry && (entry.kind === "owner.decision" || entry.kind === "skill.owner_decision"));
+        fixtureApprovalDecided = decisions.some(entry => "kind" in entry && entry.kind === "owner.decision" && entry.details.id === fixtureApproval);
+        recentDecisionTimeline = decisions.slice(-20).map(entry => ({ at: "atMs" in entry ? new Date(entry.atMs).toISOString() : "",
+          event: "kind" in entry && entry.kind === "skill.owner_decision" ? "Fixture skill decision recorded" : "Fixture approval decision recorded" }));
+        summarizedAuditCount = count;
+      }
+      return { fixtureApprovalDecided, recentDecisionTimeline };
+    };
+    const decidedApproval = () => decisionSummary().fixtureApprovalDecided;
     const service = env.OI_API_OWNER_TOKEN ? new OwnerDecisionService(env.OI_API_OWNER_TOKEN, {
       ledger, ownerId,
       getPending: (type, id) => type === "skill" ? (id === proposal && lab.getSkill(skillId, 1)?.status === "draft" ? { type, id, taskId: reviewId } : undefined)
@@ -87,13 +100,15 @@ export function startFixtureServer({ directory, port, env }: { directory: string
       commitSkill: (target, choice, decisionOwner) => { lab.applyOwnerDecision(target.id, choice === "approve" ? "promote" : "reject", { taskId: target.taskId, ownerId: decisionOwner }); },
     }) : undefined;
     const catalog = createCatalog([{ name: "fixture.summary", description: "Metadata for an offline fixture; not callable", inputSchema: { type: "object" } }], bearer, {
-      ownerDecisions: service, snapshot: () => ({ chat: [], agents: [{ id: "fixture-agent", state: "idle" }],
-        timeline: [{ at: "Startup", event: "Fixture-only server ready" }, ...ledger.auditRecords().filter(entry => "kind" in entry && (entry.kind === "owner.decision" || entry.kind === "skill.owner_decision")).slice(-20)
-          .map(entry => ({ at: "atMs" in entry ? new Date(entry.atMs).toISOString() : "", event: "kind" in entry && entry.kind === "skill.owner_decision" ? "Fixture skill decision recorded" : "Fixture approval decision recorded" }))],
-        memory: [{ note: "Local fixture", why: "No real providers configured by this launcher" }],
-        approvals: [...(!decidedApproval() ? [{ id: fixtureApproval, label: "Review mock approval", targetType: "approval" as const }] : []),
-          ...(proposal && lab.getSkill(skillId, 1)?.status === "draft" ? [{ id: proposal, label: "Review Fixture Briefing", targetType: "skill" as const }] : [])],
-        permissions: [] }),
+      ownerDecisions: service, snapshot: () => {
+        const summary = decisionSummary();
+        return { chat: [], agents: [{ id: "fixture-agent", state: "idle" }],
+          timeline: [{ at: "Startup", event: "Fixture-only server ready" }, ...summary.recentDecisionTimeline],
+          memory: [{ note: "Local fixture", why: "No real providers configured by this launcher" }],
+          approvals: [...(!summary.fixtureApprovalDecided ? [{ id: fixtureApproval, label: "Review mock approval", targetType: "approval" as const }] : []),
+            ...(proposal && lab.getSkill(skillId, 1)?.status === "draft" ? [{ id: proposal, label: "Review Fixture Briefing", targetType: "skill" as const }] : [])],
+          permissions: [] };
+      },
     });
     const consoleEntry = new URL("../../web-console/dist/index.js", import.meta.url);
     const assets = new Map<string, CatalogResponse>([["/", asset("text/html; charset=utf-8", page)], ["/console.css", asset("text/css; charset=utf-8", css)],
@@ -149,9 +164,10 @@ export async function runCli(args: readonly string[], env: Env = process.env) {
   }
   if (command === "eval" && !action) { output(fixtureEval()); return; }
   if (command === "replay" && !name && (!action || action === "--full" || action === "--snapshot")) {
-    const release = action === "--snapshot" ? lockWriter(directory) : undefined;
+    const journal = new JsonlOutcomeJournal(directory);
+    const release = action === "--snapshot" ? journal.acquireWriterLease() : undefined;
     try {
-      const { journal, ledger } = openState(directory, false);
+      const { ledger } = openState(directory, false, journal);
       if (action === "--full") for (const _row of journal.replay({ full: true })) { /* check historical bytes */ }
       const checkpoint = action === "--snapshot" ? journal.writeSnapshot() : undefined;
       output({ tasks: ledger.listTasks().length, audit: ledger.auditRecords().length, activeSkills: new SkillLab(ledger).listActiveSkills().length, checkpoint });
@@ -161,8 +177,9 @@ export async function runCli(args: readonly string[], env: Env = process.env) {
   if (command === "policy" && action === "show" && !name) { output(openState(directory, false).policy.settings); return; }
   if (command === "policy" && action === "set" && name && extra.length === 1) {
     const value = JSON.parse(extra[0]!);
-    const release = lockWriter(directory);
-    try { const { policy } = openState(directory, true); setPolicyLeaf(policy, name, value); output({ changed: name }); }
+    const journal = new JsonlOutcomeJournal(directory);
+    const release = journal.acquireWriterLease();
+    try { const { policy } = openState(directory, true, journal); setPolicyLeaf(policy, name, value); output({ changed: name }); }
     finally { release(); }
     return;
   }

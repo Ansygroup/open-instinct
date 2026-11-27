@@ -12,6 +12,7 @@
  */
 
 import fs from "node:fs";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,6 +34,7 @@ import { createEffectWakeScheduler, JournalEffectReceiver, JsonlOutcomeJournal, 
 
 import { calibrateReplay, RegretVetoPredictor } from "../packages/regret-model/dist/index.js";
 import { SkillLab } from "../packages/skill-lab/dist/index.js";
+import { startFixtureServer } from "../packages/super-cli/dist/index.js";
 
 import { createCatalog, MockCatalogTransport, OwnerDecisionService, PLACEHOLDER_BEARER, PLACEHOLDER_OWNER_TOKEN } from "../packages/api-mcp/dist/index.js";
 import { ApiConsolePort, renderConsole } from "../packages/web-console/dist/index.js";
@@ -255,6 +257,21 @@ export async function runCoreBenchSuite(bench = new MicroBench({ iterations: 80,
     { iterations: 120, warmupIterations: 30 },
   );
 
+  const stateRows = Array.from({ length: 1_000 }, (_, i) => ({ kind: "audit", entry: { kind: "fixture", atMs: i, actor: "fixture", details: { sequence: i } } }));
+  const stateLoadDirectories = Array.from({ length: 15 }, () => {
+    const directory = fs.mkdtempSync(path.join(tmpdir(), "oi-state-load-bench-"));
+    new JsonlOutcomeJournal(directory).append(stateRows);
+    return directory;
+  });
+  let stateLoadIndex = 0;
+  bench.add("superCli.stateLoad.1000_audit_rows", async () => {
+    const directory = stateLoadDirectories[stateLoadIndex++];
+    if (!directory) throw new Error("state-load benchmark fixture exhausted");
+    const server = startFixtureServer({ directory, port: 0, env: {} });
+    await once(server, "listening");
+    await new Promise(resolve => { server.close(() => resolve()); server.closeAllConnections(); });
+  }, { iterations: 12, warmupIterations: 3 });
+
   const notification = { id: "fake-notice", text: "Fixture ready" };
   let messageTime = 0;
   const pressure = new MessagePressureController({ nowMs: () => (messageTime += 200), settings: {
@@ -361,7 +378,10 @@ export async function runCoreBenchSuite(bench = new MicroBench({ iterations: 80,
     for (let i = 0; i < 5; i++) checkpoint.append([row]);
     bench.add("outcomeLedger.replay.snapshot_plus_5", () => new OutcomeLedger({ journal: checkpoint }));
     return await bench.run();
-  } finally { fs.rmSync(journalDir, { recursive: true, force: true }); }
+  } finally {
+    fs.rmSync(journalDir, { recursive: true, force: true });
+    for (const directory of stateLoadDirectories) fs.rmSync(directory, { recursive: true, force: true });
+  }
 }
 
 export async function checkBenchCli(budgetPath = DEFAULT_BUDGET_PATH) {

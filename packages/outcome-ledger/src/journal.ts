@@ -18,6 +18,7 @@ const missing = (e: unknown) => (e as NodeJS.ErrnoException)?.code === "ENOENT";
 export class JsonlOutcomeJournal implements OutcomeJournal {
   #seq: number;
   #poisoned = false;
+  #leaseHeld = false;
   readonly #blobs: string;
   readonly #writes: JournalFileWrites;
   readonly #lock: string;
@@ -36,7 +37,22 @@ export class JsonlOutcomeJournal implements OutcomeJournal {
     for (const [i, name] of files.entries()) if (name !== this.#name(i + 1)) throw new Error("Journal sequence gap");
     return files;
   }
+  /** Hold the existing journal writer lock across a single-writer service lifetime. */
+  acquireWriterLease(): () => void {
+    if (this.#leaseHeld) throw new Error("Journal writer lease is already held by this instance");
+    try { mkdirSync(this.#lock, { mode: 0o700 }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("Journal writer lock is held"); throw error; }
+    this.#leaseHeld = true;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      this.#leaseHeld = false;
+      rmdirSync(this.#lock);
+    };
+  }
   #locked<T>(operation: () => T): T {
+    if (this.#leaseHeld) return operation();
     try { mkdirSync(this.#lock, { mode: 0o700 }); }
     catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("Journal writer lock is held"); throw error; }
     try { return operation(); } finally { rmdirSync(this.#lock); }

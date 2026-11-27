@@ -1,5 +1,5 @@
 import type { WakeEffectRecord } from "./wake-effects.js";
-import type { OutcomeAudit, OutcomeJournal } from "./journal.js";
+import type { JournalRow, OutcomeAudit, OutcomeJournal } from "./journal.js";
 import type { OwnerPolicyStore } from "@open-instinct/owner-policy";
 import { SelfAuditVerifier, type SelfAuditVerificationInput } from "./verification.js";
 // Copyright (c) the project owner
@@ -145,9 +145,9 @@ export class OutcomeLedger {
   readonly #journal?: OutcomeJournal;
   readonly #effects = new Map<string, WakeEffectRecord>();
   readonly #audit: OutcomeAudit[] = [];
-  constructor(options?: { nowMs?: () => number; ownerPolicy?: OwnerPolicyStore; journal?: OutcomeJournal }) {
+  constructor(options?: { nowMs?: () => number; ownerPolicy?: OwnerPolicyStore; journal?: OutcomeJournal; initialRows?: readonly JournalRow[] }) {
     this.#journal = options?.journal;
-    for (const row of this.#journal?.replay() ?? []) {
+    for (const row of options?.initialRows ?? this.#journal?.replay() ?? []) {
       if (row.kind === "audit") this.#audit.push(row.entry);
       else if (row.kind === "effect") this.#effects.set(row.effect.key, row.effect);
       else {
@@ -166,6 +166,7 @@ export class OutcomeLedger {
   }
 
   public auditRecords(): readonly OutcomeAudit[] { return structuredClone(this.#audit); }
+  public auditRecordCount(): number { return this.#audit.length; }
 
   public getWakeEffect(key: string): WakeEffectRecord | undefined { return structuredClone(this.#effects.get(key)); }
 

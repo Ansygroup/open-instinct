@@ -132,6 +132,10 @@
     "perf.concurrencyLimiter.waiterCap.128": {
       "maxMeanMs": 3,
       "maxP95Ms": 8
+    },
+    "superCli.stateLoad.1000_audit_rows": {
+      "maxMeanMs": 25,
+      "maxP95Ms": 50
     }
   }
 }
