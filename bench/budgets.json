@@ -80,6 +80,10 @@
     "outcomeLedger.idempotentWake": {
       "maxMeanMs": 0.35,
       "maxP95Ms": 0.8
+    },
+    "outcomeLedger.replay.snapshot_plus_5": {
+      "maxMeanMs": 2,
+      "maxP95Ms": 5
     }
   }
 }

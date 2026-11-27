@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 // Copyright (c) the project owner
 
 import type { OutcomeLedger } from "@open-instinct/outcome-ledger";
@@ -72,9 +73,25 @@ export interface SkillABProposal {
 export class SkillLab {
   private readonly skills = new Map<string, SkillPlaybook>();
   private readonly proposals = new Map<string, SkillABProposal>();
-  private propSeq = 1;
+  #decisions = new Map<string, "active" | "rejected_by_owner">();
 
-  constructor(private readonly decisionLedger?: OutcomeLedger) {}
+  constructor(private readonly decisionLedger?: OutcomeLedger) {
+    for (const entry of decisionLedger?.auditRecords() ?? []) {
+      if (!("kind" in entry) || entry.kind !== "skill.owner_decision") continue;
+      const { skillId, version, skill, decision } = entry.details;
+      if (typeof skillId !== "string" || typeof version !== "number" || (decision !== "promote" && decision !== "reject")) throw new Error("Malformed skill decision audit");
+      const status = decision === "promote" ? "active" : "rejected_by_owner";
+      const key = this.keyFor({ skillId, version });
+      if (this.#decisions.has(key)) throw new Error("Duplicate skill decision audit");
+      this.#decisions.set(key, status);
+      if (skill && typeof skill === "object") {
+        const restored = { ...skill, status } as SkillPlaybook;
+        if (restored.skillId !== skillId || restored.version !== version || typeof restored.title !== "string" ||
+            typeof restored.instructionsMarkdown !== "string" || !Array.isArray(restored.requiredCapabilities)) throw new Error("Skill decision snapshot mismatch");
+        this.skills.set(key, restored);
+      }
+    }
+  }
 
   public registerDraft(skill: Omit<SkillPlaybook, "status">): SkillPlaybook {
     const rec: SkillPlaybook = {
@@ -83,6 +100,7 @@ export class SkillLab {
     };
     const key = this.keyFor(rec);
     if (this.skills.has(key)) throw new Error("Skill version already registered");
+    rec.status = this.#decisions.get(key) ?? "draft";
     this.skills.set(key, structuredClone(rec));
     return structuredClone(rec);
   }
@@ -128,7 +146,7 @@ export class SkillLab {
         : `Recommend REJECT '${params.skill.skillId}@v${params.skill.version}': ${abReport.recommendation} (safetyRegressions=${abReport.safetyRegressions}, passRateDelta=${abReport.passRateDelta})`;
 
     const proposal: SkillABProposal = {
-      proposalId: `skill-prop-${this.propSeq++}`,
+      proposalId: `skill-prop-${randomUUID()}`,
       skill: structuredClone(skill),
       lint,
       abReport,
@@ -158,12 +176,10 @@ export class SkillLab {
     if (decision !== "promote" && decision !== "reject") throw new Error("Invalid owner decision");
     const task = owner && this.decisionLedger?.getTask(owner.taskId);
     if (!owner || !task || !this.decisionLedger || task.ownerId !== owner.ownerId) throw new Error("Owner decision must be recorded in the task ledger");
-    if (this.decisionLedger.auditRecords().some(entry => "kind" in entry && entry.kind === "skill.owner_decision" &&
-      entry.actor === owner.ownerId && entry.details.skillId === stored.skillId && entry.details.version === stored.version)) {
-      throw new Error("Owner decision already recorded for this version");
-    }
+    if (this.#decisions.has(key)) throw new Error("Owner decision already recorded for this version");
     this.decisionLedger.recordAudit({ kind: "skill.owner_decision", atMs: Date.now(), actor: owner.ownerId,
-      details: { taskId: owner.taskId, proposalId, skillId: stored.skillId, version: stored.version, decision, recommendation: prop.recommendation } });
+      details: { taskId: owner.taskId, proposalId, skillId: stored.skillId, version: stored.version, skill: stored, decision, recommendation: prop.recommendation } });
+    this.#decisions.set(key, decision === "promote" ? "active" : "rejected_by_owner");
     if (decision === "promote") {
       stored.status = "active";
       prop.ownerDecision = "promoted";
@@ -177,6 +193,10 @@ export class SkillLab {
 
   private keyFor(skill: Pick<SkillPlaybook, "skillId" | "version">): string {
     return `${skill.skillId}@v${skill.version}`;
+  }
+
+  public getSkill(skillId: string, version: number): SkillPlaybook | undefined {
+    return structuredClone(this.skills.get(this.keyFor({ skillId, version })));
   }
 
   public listActiveSkills(): SkillPlaybook[] {

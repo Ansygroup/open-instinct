@@ -283,6 +283,13 @@ export async function runCoreBenchSuite() {
     for (let i = 0; i < 20; i++) journal.append([row]);
     bench.add("outcomeLedger.journal.replay", () => Array.from(journal.replay()), { iterations: 25, warmupIterations: 5 });
     bench.add("outcomeLedger.journal.append", () => journal.append([row]), { iterations: 25, warmupIterations: 5 });
+    const checkpoint = new JsonlOutcomeJournal(path.join(journalDir, "snapshot-fixture"));
+    const snapLedger = new OutcomeLedger({ journal: checkpoint, nowMs: () => 20 });
+    snapLedger.openTask({ taskId: "fixture", ownerId: "fixture", requestText: "check" });
+    for (let i = 0; i < 40; i++) snapLedger.addEvidence("fixture", { kind: "test_output", summary: `fixture ${i}` });
+    checkpoint.writeSnapshot();
+    for (let i = 0; i < 5; i++) checkpoint.append([row]);
+    bench.add("outcomeLedger.replay.snapshot_plus_5", () => new OutcomeLedger({ journal: checkpoint }));
     return await bench.run();
   } finally { fs.rmSync(journalDir, { recursive: true, force: true }); }
 }

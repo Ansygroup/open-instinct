@@ -242,6 +242,7 @@ export class OwnerPolicyStore {
   private readonly rules = new Map<string, ScopedPolicyRule>();
   private readonly auditEntries: OwnerPolicyAuditEntry[] = [];
   private ruleSeq = 1;
+  #replaying = false;
   readonly #auditSink?: (entry: OwnerPolicyAuditEntry) => void;
 
   constructor(options?: {
@@ -249,10 +250,18 @@ export class OwnerPolicyStore {
     initialPatch?: OwnerPolicyPatch;
     actor?: string;
     auditSink?: (entry: OwnerPolicyAuditEntry) => void;
+    replayAudit?: readonly OwnerPolicyAuditEntry[];
   }) {
     this.#auditSink = options?.auditSink;
     this.nowMs = options?.nowMs ?? (() => Date.now());
     this.state = structuredClone(AUTONOMOUS_OWNER_POLICY_DEFAULTS);
+    if (options?.replayAudit?.length) {
+      this.#replaying = true;
+      try { for (const entry of options.replayAudit) this.#restore(entry); }
+      finally { this.#replaying = false; }
+      if (options.initialPatch) this.updateSettings(options.initialPatch, options.actor);
+      return;
+    }
     this.appendAudit(
       options?.actor ?? "owner",
       "settings.initialized",
@@ -262,6 +271,51 @@ export class OwnerPolicyStore {
     if (options?.initialPatch) {
       this.updateSettings(options.initialPatch, options.actor ?? "owner", "Initial owner patch");
     }
+  }
+
+  #restore(entry: OwnerPolicyAuditEntry): void {
+    if (!Number.isSafeInteger(entry.seq) || !Number.isFinite(entry.timestampMs) || !entry.snapshotSummary ||
+      (entry.seq !== this.auditEntries.length + 1 && !(entry.seq === 1 && entry.changeKind === "settings.initialized"))) {
+      // Legacy writers could restart their sequence at initialization; keep a continuous reconstructed sequence below.
+      const lastInit = this.auditEntries.findLastIndex(item => item.changeKind === "settings.initialized");
+      if (!Number.isFinite(entry.timestampMs) || !entry.snapshotSummary || lastInit < 0 || entry.seq !== this.auditEntries.length - lastInit + 1) {
+        throw new Error("Invalid owner policy audit sequence");
+      }
+    }
+    const data = entry.snapshotSummary;
+    const text = (value: unknown) => { if (typeof value !== "string" || !value) throw new Error("Malformed owner audit field"); return value; };
+    const flag = (value: unknown) => { if (typeof value !== "boolean") throw new Error("Malformed owner audit flag"); return value; };
+    const effect = (value: unknown): GateDecisionEffect => {
+      if (value !== "allow_autonomous" && value !== "require_approval" && value !== "block") throw new Error("Malformed owner audit effect");
+      return value;
+    };
+    switch (entry.changeKind) {
+      case "settings.initialized": break;
+      case "settings.updated": this.updateSettings(data); break;
+      case "verification.task_override": this.setTaskVerificationRequired(text(data.taskId), flag(data.required)); break;
+      case "api.network_exposure": this.setApiNetworkExposure(flag(data.enabled)); break;
+      case "tool_override.set": this.setToolOverride(text(data.toolName), effect(data.effect)); break;
+      case "tool_override.cleared": this.setToolOverride(text(data.toolName), null); break;
+      case "action_override.set": this.setActionOverride(text(data.action), effect(data.effect)); break;
+      case "action_override.cleared": this.setActionOverride(text(data.action), null); break;
+      case "rule.added": {
+        const ruleId = text(data.ruleId);
+        if (!data.scope || typeof data.scope !== "object" || Array.isArray(data.scope)) throw new Error("Malformed audit scope");
+        this.rules.set(ruleId, { ruleId, label: String(data.label ?? entry.summary), effect: effect(data.effect),
+          scope: structuredClone(data.scope) as ScopedPolicyRuleScope, createdAtMs: typeof data.createdAtMs === "number" ? data.createdAtMs : entry.timestampMs,
+          ...(typeof data.expiresAtMs === "number" ? { expiresAtMs: data.expiresAtMs } : {}) });
+        break;
+      }
+      case "rule.revoked": {
+        const rule = this.rules.get(text(data.ruleId));
+        if (!rule) throw new Error("Revocation lacks an original rule");
+        rule.revokedAtMs = typeof data.revokedAtMs === "number" ? data.revokedAtMs : entry.timestampMs;
+        rule.revokedReason = text(data.reason);
+        break;
+      }
+      default: throw new Error("Unknown owner policy audit record");
+    }
+    this.auditEntries.push({ ...structuredClone(entry), seq: this.auditEntries.length + 1 });
   }
 
   public get settings(): OwnerPolicySettings {
@@ -391,7 +445,9 @@ export class OwnerPolicyStore {
     actor?: string;
   }): ScopedPolicyRule {
     const now = this.nowMs();
-    const ruleId = input.ruleId ?? `rule-${this.ruleSeq++}`;
+    let ruleId = input.ruleId;
+    if (!ruleId) do { ruleId = `rule-${this.ruleSeq++}`; } while (this.rules.has(ruleId));
+    if (this.rules.has(ruleId)) throw new Error("Policy rule ID already exists");
     const expiresAtMs =
       input.expiresAtMs !== undefined
         ? input.expiresAtMs
@@ -413,6 +469,8 @@ export class OwnerPolicyStore {
       `Added scoped rule '${ruleId}' (${input.effect})`,
       {
         ruleId,
+        label: rule.label,
+        createdAtMs: now,
         effect: input.effect,
         scope: rule.scope,
         expiresAtMs: rule.expiresAtMs ?? null,
@@ -425,11 +483,13 @@ export class OwnerPolicyStore {
   public revokeRule(ruleId: string, reason = "Revoked by owner", actor = "owner"): boolean {
     const rule = this.rules.get(ruleId);
     if (!rule || rule.revokedAtMs !== undefined) return false;
+    const revokedAtMs = this.nowMs();
     this.appendAudit(actor, "rule.revoked", `Revoked scoped rule '${ruleId}': ${reason}`, {
       ruleId,
       reason,
+      revokedAtMs,
     });
-    rule.revokedAtMs = this.nowMs();
+    rule.revokedAtMs = revokedAtMs;
     rule.revokedReason = reason;
     return true;
   }
@@ -546,6 +606,7 @@ export class OwnerPolicyStore {
     summary: string,
     snapshotSummary: Record<string, unknown>,
   ): void {
+    if (this.#replaying) return;
     const entry: OwnerPolicyAuditEntry = {
       seq: this.auditEntries.length + 1,
       timestampMs: this.nowMs(),
