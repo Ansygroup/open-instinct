@@ -382,3 +382,24 @@ export async function runFlow(input: unknown, eventInput: unknown, portsIn: Flow
   }
   return Object.freeze({ flowId: flow.id, status: current ? "step_limit" : "completed", steps, messagesSent, actionsRun, delayMs });
 }
+
+export {
+  FIXTURE_INTEGRATION_NODE_IDS,
+  createInMemoryFixtureIntegrationPorts,
+  executeFixtureIntegrationNode,
+  type FixtureCredentialPort,
+  type FixtureEmailDraft,
+  type FixtureEmailDraftPort,
+  type FixtureHttpPort,
+  type FixtureHttpRequest,
+  type FixtureHttpResponse,
+  type FixtureIntegrationContext,
+  type FixtureIntegrationOutput,
+  type FixtureIntegrationPorts,
+  type FixtureJsonObject,
+  type FixtureScalar,
+  type FixtureSpreadsheetPort,
+  type FixtureWebhookEvent,
+  type InMemoryFixtureIntegrationOptions,
+  type InMemoryFixtureIntegrationSnapshot,
+} from "./integration-runtime.js";
