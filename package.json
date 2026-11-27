@@ -19,6 +19,7 @@
     "clean": "pnpm -r --filter './packages/*' exec rm -rf dist",
     "instinct": "node packages/cli/dist/bin.js",
     "check:arch": "node tools/check-architecture.mjs",
+    "check:bench": "node tools/check-bench.mjs",
     "check": "node tools/check-architecture.mjs && pnpm run build && pnpm run test && pnpm run smoke"
   },
   "devDependencies": {

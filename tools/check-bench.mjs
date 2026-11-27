@@ -1,0 +1,174 @@
+#!/usr/bin/env node
+// Copyright (c) the project owner
+
+/**
+ * Zero-dependency benchmark budget verifier (`tools/check-bench.mjs`).
+ *
+ * Runs deterministic hot-path micro-benchmarks across `@open-instinct/perf`,
+ * `@open-instinct/language-ux`, and `@open-instinct/agent-orchestra` (using fake clocks
+ * where async timers are involved), compares measured `meanMs` / `p99Ms` against
+ * `bench/budgets.json`, prints a Markdown/table summary, and exits non-zero if any
+ * metric regresses beyond `budget * (1 + tolerance)`.
+ */
+
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import {
+  BackpressureStream,
+  evaluateBenchBudgets,
+  FakePerfClock,
+  MicroBench,
+  runParallelTools,
+  TtlCache,
+} from "../packages/perf/dist/index.js";
+import { detectLanguage, parseApprovalVerdict } from "../packages/language-ux/dist/index.js";
+import { OrchestraEventLog, replayEventLog } from "../packages/agent-orchestra/dist/index.js";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const DEFAULT_BUDGET_PATH = path.join(REPO_ROOT, "bench", "budgets.json");
+
+export async function runCoreBenchSuite() {
+  const bench = new MicroBench({ iterations: 80, warmupIterations: 15 });
+
+  // 1. TtlCache hit latency (200 samples + 40 warmup to stabilize JIT before measuring p95/p99)
+  const cache = new TtlCache({ maxEntries: 512, defaultTtlMs: 60_000 });
+  for (let i = 0; i < 100; i++) {
+    cache.set(`tool:weather:${i}`, { tempC: 22 + (i % 5) });
+  }
+  let cacheIdx = 0;
+  bench.add(
+    "perf.ttlCache.hit",
+    () => {
+      cacheIdx = (cacheIdx + 1) % 100;
+      return cache.get(`tool:weather:${cacheIdx}`);
+    },
+    { iterations: 200, warmupIterations: 50 },
+  );
+
+  // 2. Parallel tool runner scheduling overhead (8 simulated 50ms tasks @ concurrency 4 on FakePerfClock)
+  bench.add(
+    "perf.parallelTools.8x_concurrency4_overhead",
+    async () => {
+      const fakeClock = new FakePerfClock(0);
+      const tasks = Array.from({ length: 8 }, (_, idx) => ({
+        id: `t-${idx}`,
+        toolName: "mock_fetch",
+        timeoutMs: 200,
+        execute: async ({ signal }) => {
+          await fakeClock.sleep(50, signal);
+          return idx;
+        },
+      }));
+      const res = await runParallelTools(tasks, { concurrency: 4, clock: fakeClock });
+      if (res.wallTimeMs !== 100) {
+        throw new Error(`Expected simulated wallTimeMs=100, got ${res.wallTimeMs}`);
+      }
+    },
+    { iterations: 40, warmupIterations: 8 },
+  );
+
+  // 3. BackpressureStream 256-token throughput with highWaterMark=16
+  bench.add(
+    "perf.backpressureStream.256_tokens",
+    async () => {
+      const stream = new BackpressureStream({ highWaterMark: 16 });
+      const producer = (async () => {
+        for (let i = 0; i < 256; i++) {
+          await stream.push(`tok_${i}`);
+        }
+        stream.close();
+      })();
+      let count = 0;
+      for await (const _tok of stream) {
+        count += 1;
+      }
+      await producer;
+      if (count !== 256) throw new Error(`Expected 256 tokens, got ${count}`);
+    },
+    { iterations: 40, warmupIterations: 8 },
+  );
+
+  // 4. language-ux detectLanguage
+  const sampleSentences = [
+    "Please check my calendar for next Friday morning and book a flight.",
+    "Hola, por favor reserva una mesa para mañana por la noche.",
+    "عايز أحجز تذكرة سفر بكرة الصبح عشان الشغل",
+    "Bonjour, pouvez-vous vérifier mon agenda pour demain matin ?",
+  ];
+  let sIdx = 0;
+  bench.add("languageUx.detectLanguage", () => {
+    sIdx = (sIdx + 1) % sampleSentences.length;
+    return detectLanguage(sampleSentences[sIdx]);
+  });
+
+  // 5. language-ux strict parseApprovalVerdict
+  const sampleVerdicts = ["approve K7P2", "apruebo K7P2", "موافق K7P2", "ok K7P2"];
+  let vIdx = 0;
+  bench.add("languageUx.parseApprovalVerdict", () => {
+    vIdx = (vIdx + 1) % sampleVerdicts.length;
+    return parseApprovalVerdict(sampleVerdicts[vIdx], "K7P2", { involvesMoney: true });
+  });
+
+  // 6. agent-orchestra replayEventLog over 200 events
+  const seedLog = new OrchestraEventLog("bench-run");
+  seedLog.append({ timestampMs: 1000, kind: "run.started", payload: { initialAgentId: "planner" } });
+  for (let i = 0; i < 98; i++) {
+    seedLog.append({
+      timestampMs: 1000 + i * 5,
+      kind: "model.responded",
+      agentId: "researcher",
+      payload: { text: `step-${i}`, tokensUsed: 20, costUsd: 0.0005 },
+    });
+    seedLog.append({
+      timestampMs: 1002 + i * 5,
+      kind: "scratchpad.updated",
+      payload: { key: `slot_${i % 8}`, value: `v_${i}` },
+    });
+  }
+  seedLog.append({
+    timestampMs: 2000,
+    kind: "run.completed",
+    payload: { finalOutput: "done", wallTimeMs: 1000 },
+  });
+  const frozenEvents = seedLog.events();
+
+  bench.add("orchestra.replayEventLog.200_events", () => {
+    return replayEventLog(frozenEvents);
+  });
+
+  return bench.run();
+}
+
+export async function checkBenchCli(budgetPath = DEFAULT_BUDGET_PATH) {
+  const config = JSON.parse(fs.readFileSync(budgetPath, "utf8"));
+  const results = await runCoreBenchSuite();
+  const violations = evaluateBenchBudgets(results, config);
+  return { results, violations, config };
+}
+
+const isMain =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url));
+
+if (isMain) {
+  const customBudgetArg = process.argv[2] ? path.resolve(process.argv[2]) : DEFAULT_BUDGET_PATH;
+  const { results, violations } = await checkBenchCli(customBudgetArg);
+
+  console.log("Benchmark Results:");
+  for (const r of results) {
+    console.log(
+      `  - ${r.name.padEnd(44)} mean=${r.meanMs.toFixed(4)}ms  p50=${r.p50Ms.toFixed(4)}ms  p95=${r.p95Ms.toFixed(4)}ms  p99=${r.p99Ms.toFixed(4)}ms  (${r.opsPerSec} ops/s, n=${r.samples})`,
+    );
+  }
+
+  if (violations.length > 0) {
+    console.error(`\nBenchmark check FAILED with ${violations.length} budget regression(s):`);
+    for (const v of violations) {
+      console.error(`  - ${v.message}`);
+    }
+    process.exit(1);
+  }
+
+  console.log(`\nBenchmark check PASSED: all ${results.length} metrics within budget.`);
+}

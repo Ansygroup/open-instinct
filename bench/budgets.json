@@ -1,0 +1,29 @@
+{
+  "toleranceFractionDefault": 0.2,
+  "metrics": {
+    "perf.ttlCache.hit": {
+      "maxMeanMs": 0.05,
+      "maxP95Ms": 0.1
+    },
+    "perf.parallelTools.8x_concurrency4_overhead": {
+      "maxMeanMs": 2.5,
+      "maxP95Ms": 6.0
+    },
+    "perf.backpressureStream.256_tokens": {
+      "maxMeanMs": 3.0,
+      "maxP95Ms": 6.0
+    },
+    "languageUx.detectLanguage": {
+      "maxMeanMs": 0.3,
+      "maxP95Ms": 1.0
+    },
+    "languageUx.parseApprovalVerdict": {
+      "maxMeanMs": 0.15,
+      "maxP95Ms": 0.5
+    },
+    "orchestra.replayEventLog.200_events": {
+      "maxMeanMs": 1.5,
+      "maxP95Ms": 4.0
+    }
+  }
+}

@@ -14,7 +14,16 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const LAYER_GROUPS = Object.freeze({
-  foundation: ["language-ux", "arabic-ux", "memory-evolve", "agent-orchestra", "tool-runtime"],
+  foundation: [
+    "language-ux",
+    "arabic-ux",
+    "memory-evolve",
+    "agent-orchestra",
+    "tool-runtime",
+    "perf",
+    "eval-harness",
+    "voice-telephony",
+  ],
   kernel: ["core"],
   channels: ["inkbox", "whatsapp", "atomicmail"],
   adapters: [
@@ -171,15 +180,22 @@ export function evaluateEdgesAgainstRules(edges, rules = ARCHITECTURE_RULES) {
 }
 
 /**
- * Scan an entire workspace root (`packages/*`) and return `{ packageCount, scannedFiles, edges, violations }`.
+ * Scan workspace packages (`packages/*`) — or only `onlyPackages` when provided for fast scoped runs —
+ * and return `{ packageCount, scannedFiles, edges, violations }`.
  */
-export function checkWorkspaceArchitecture(workspaceRoot, rules = ARCHITECTURE_RULES) {
+export function checkWorkspaceArchitecture(workspaceRoot, rules = ARCHITECTURE_RULES, opts = {}) {
   const packagesDir = path.join(workspaceRoot, "packages");
-  const pkgDirs = fs
+  const allPkgDirs = fs
     .readdirSync(packagesDir, { withFileTypes: true })
     .filter((d) => d.isDirectory())
     .map((d) => d.name)
     .sort();
+
+  const filterSet =
+    Array.isArray(opts.onlyPackages) && opts.onlyPackages.length > 0
+      ? new Set(opts.onlyPackages)
+      : undefined;
+  const pkgDirs = filterSet ? allPkgDirs.filter((p) => filterSet.has(p)) : allPkgDirs;
 
   const edges = [];
   let scannedFiles = 0;
@@ -230,7 +246,7 @@ export function checkWorkspaceArchitecture(workspaceRoot, rules = ARCHITECTURE_R
             // Check if it points into another workspace package
             const relToPackages = path.relative(packagesDir, resolved);
             const otherPkg = relToPackages.split(path.sep)[0];
-            if (otherPkg && otherPkg !== ".." && pkgDirs.includes(otherPkg)) {
+            if (otherPkg && otherPkg !== ".." && allPkgDirs.includes(otherPkg)) {
               edges.push({
                 fromPkg: shortPkg,
                 toPkg: otherPkg,
@@ -259,7 +275,12 @@ const isMain =
 
 if (isMain) {
   const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-  const report = checkWorkspaceArchitecture(root);
+  const pkgFlagIdx = process.argv.indexOf("--packages");
+  const onlyPackages =
+    pkgFlagIdx !== -1 && process.argv[pkgFlagIdx + 1]
+      ? process.argv[pkgFlagIdx + 1].split(",").map((s) => s.trim()).filter(Boolean)
+      : undefined;
+  const report = checkWorkspaceArchitecture(root, ARCHITECTURE_RULES, { onlyPackages });
   if (report.violations.length > 0) {
     console.error(`Architecture check FAILED with ${report.violations.length} violation(s):`);
     for (const v of report.violations) {

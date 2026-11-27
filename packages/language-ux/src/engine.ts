@@ -41,8 +41,9 @@ const ARABIZI_TOKEN_RE = /\b(?=[a-z0-9]*[a-z])(?=[a-z0-9]*[235789])[a-z235789]{3
 const BIDI_MARKS_RE = /[\u200E\u200F\u2066-\u2069]/g;
 
 function stripLatinAccents(s: string): string {
-  // Strip Latin combining accents (U+0300..U+036F) while keeping Devanagari & Arabic combining marks intact!
-  return s.replace(/[A-Za-z\u00C0-\u024F]/g, (ch) =>
+  // Fast skip when pure ASCII (no extended Latin chars >= U+00C0)
+  if (!/[\u00C0-\u024F]/.test(s)) return s;
+  return s.replace(/[\u00C0-\u024F]/g, (ch) =>
     ch.normalize("NFD").replace(/[\u0300-\u036f]/g, ""),
   );
 }
@@ -57,8 +58,88 @@ export function normalizeUniversalSurface(input: string): string {
     .trim();
 }
 
-function matchesWholePhrase(paddedHaystack: string, phrase: string): boolean {
-  return paddedHaystack.includes(` ${phrase} `);
+interface CompiledCue {
+  packId: SupportedLocaleId;
+  dialect?: LocaleDialect;
+  pattern: string;
+  weight: number;
+  paddedNorm: string;
+}
+
+const COMPILED_CUES: readonly CompiledCue[] = Object.values(LOCALE_PACKS).flatMap((pack) =>
+  pack.cues
+    .map((cue) => {
+      const cueNorm = normalizeUniversalSurface(cue.pattern);
+      return cueNorm
+        ? {
+            packId: pack.id,
+            ...(cue.dialect ? { dialect: cue.dialect } : {}),
+            pattern: cue.pattern,
+            weight: cue.weight,
+            paddedNorm: ` ${cueNorm} `,
+          }
+        : undefined;
+    })
+    .filter((x): x is CompiledCue => x !== undefined),
+);
+
+interface CompiledApprovalMaps {
+  affirmPhrases: Map<string, SupportedLocaleId>;
+  denyPhrases: Map<string, SupportedLocaleId>;
+  casualPhrases: Map<string, SupportedLocaleId>;
+  explicitVerbSet: Set<string>;
+  fillerSet: Set<string>;
+}
+
+const APPROVAL_MAP_CACHE = new Map<string, CompiledApprovalMaps>();
+
+function getCompiledApprovalMaps(localeHint?: SupportedLocaleId): CompiledApprovalMaps {
+  const cacheKey = localeHint ?? "__default__";
+  const existing = APPROVAL_MAP_CACHE.get(cacheKey);
+  if (existing) return existing;
+
+  const packsToCheck: LocalePack[] = localeHint
+    ? [LOCALE_PACKS[localeHint], ...Object.values(LOCALE_PACKS).filter((p) => p.id !== localeHint)]
+    : Object.values(LOCALE_PACKS);
+
+  const affirmPhrases = new Map<string, SupportedLocaleId>();
+  const denyPhrases = new Map<string, SupportedLocaleId>();
+  const casualPhrases = new Map<string, SupportedLocaleId>();
+  const explicitVerbSet = new Set<string>();
+  const fillerSet = new Set<string>();
+
+  for (const p of packsToCheck) {
+    for (const a of p.approvals.affirm) {
+      const k = normalizeUniversalSurface(a);
+      if (k && !affirmPhrases.has(k)) affirmPhrases.set(k, p.id);
+    }
+    for (const d of p.approvals.deny) {
+      const k = normalizeUniversalSurface(d);
+      if (k && !denyPhrases.has(k)) denyPhrases.set(k, p.id);
+    }
+    for (const c of p.approvals.casualNeverApprove) {
+      const k = normalizeUniversalSurface(c);
+      if (k && !casualPhrases.has(k)) casualPhrases.set(k, p.id);
+    }
+    for (const v of p.approvals.explicitVerbs) {
+      const k = normalizeUniversalSurface(v);
+      if (k) explicitVerbSet.add(k);
+    }
+    for (const f of p.approvals.politeFillers) {
+      const k = normalizeUniversalSurface(f);
+      if (k) fillerSet.add(k);
+    }
+  }
+
+  const compiled: CompiledApprovalMaps = {
+    affirmPhrases,
+    denyPhrases,
+    casualPhrases,
+    explicitVerbSet,
+    fillerSet,
+  };
+  APPROVAL_MAP_CACHE.set(cacheKey, compiled);
+  return compiled;
 }
 
 /**
@@ -96,20 +177,16 @@ export function detectLanguage(text: string): LanguageDetectionResult {
   let hiHinglishScore = 0;
   const matchedCues: string[] = [];
 
-  for (const pack of Object.values(LOCALE_PACKS)) {
-    for (const cue of pack.cues) {
-      const cueNorm = normalizeUniversalSurface(cue.pattern);
-      if (!cueNorm) continue;
-      if (matchesWholePhrase(padded, cueNorm)) {
-        scores[pack.id] += cue.weight;
-        matchedCues.push(`${pack.id}${cue.dialect ? `:${cue.dialect}` : ""}:${cue.pattern}`);
-        if (pack.id === "ar" && cue.dialect) {
-          arDialectScores[cue.dialect as ArabicDialect] += cue.weight;
-        }
-        if (pack.id === "hi") {
-          if (cue.dialect === "devanagari") hiDevanagariScore += cue.weight;
-          else hiHinglishScore += cue.weight;
-        }
+  for (const cue of COMPILED_CUES) {
+    if (padded.includes(cue.paddedNorm)) {
+      scores[cue.packId] += cue.weight;
+      matchedCues.push(`${cue.packId}${cue.dialect ? `:${cue.dialect}` : ""}:${cue.pattern}`);
+      if (cue.packId === "ar" && cue.dialect) {
+        arDialectScores[cue.dialect as ArabicDialect] += cue.weight;
+      }
+      if (cue.packId === "hi") {
+        if (cue.dialect === "devanagari") hiDevanagariScore += cue.weight;
+        else hiHinglishScore += cue.weight;
       }
     }
   }
@@ -364,39 +441,13 @@ export function parseApprovalVerdict(
     return { matched: false, usedToken: hasExpectedToken, isExplicitVerb: false, reason: "no_verdict", remainder: "" };
   }
 
-  // Build unified normalized phrase sets from all packs (prioritizing localeHint if provided)
-  const packsToCheck: LocalePack[] = opts.localeHint
-    ? [LOCALE_PACKS[opts.localeHint], ...Object.values(LOCALE_PACKS).filter((p) => p.id !== opts.localeHint)]
-    : Object.values(LOCALE_PACKS);
-
-  const affirmPhrases = new Map<string, SupportedLocaleId>();
-  const denyPhrases = new Map<string, SupportedLocaleId>();
-  const casualPhrases = new Map<string, SupportedLocaleId>();
-  const explicitVerbSet = new Set<string>();
-  const fillerSet = new Set<string>();
-
-  for (const p of packsToCheck) {
-    for (const a of p.approvals.affirm) {
-      const k = normalizeUniversalSurface(a);
-      if (k && !affirmPhrases.has(k)) affirmPhrases.set(k, p.id);
-    }
-    for (const d of p.approvals.deny) {
-      const k = normalizeUniversalSurface(d);
-      if (k && !denyPhrases.has(k)) denyPhrases.set(k, p.id);
-    }
-    for (const c of p.approvals.casualNeverApprove) {
-      const k = normalizeUniversalSurface(c);
-      if (k && !casualPhrases.has(k)) casualPhrases.set(k, p.id);
-    }
-    for (const v of p.approvals.explicitVerbs) {
-      const k = normalizeUniversalSurface(v);
-      if (k) explicitVerbSet.add(k);
-    }
-    for (const f of p.approvals.politeFillers) {
-      const k = normalizeUniversalSurface(f);
-      if (k) fillerSet.add(k);
-    }
-  }
+  const {
+    affirmPhrases,
+    denyPhrases,
+    casualPhrases,
+    explicitVerbSet,
+    fillerSet,
+  } = getCompiledApprovalMaps(opts.localeHint);
 
   const isExplicitVerb = normWords.some((w) => explicitVerbSet.has(w));
 

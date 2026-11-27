@@ -1,0 +1,465 @@
+// Copyright (c) the project owner
+
+/**
+ * Clock interface compatible with SystemClock, performance.now(), and deterministic FakeClock.
+ */
+export interface PerfClock {
+  nowMs(): number;
+  sleep(ms: number, signal?: AbortSignal, opts?: { unref?: boolean }): Promise<void>;
+}
+
+export class HighResSystemClock implements PerfClock {
+  nowMs(): number {
+    return performance.now();
+  }
+
+  sleep(ms: number, signal?: AbortSignal, opts?: { unref?: boolean }): Promise<void> {
+    if (ms <= 0) return Promise.resolve();
+    return new Promise<void>((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(new DOMException("Aborted", "AbortError"));
+        return;
+      }
+      const timer = setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      if (opts?.unref && typeof timer.unref === "function") {
+        timer.unref();
+      }
+      const onAbort = () => {
+        clearTimeout(timer);
+        reject(new DOMException("Aborted", "AbortError"));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+    });
+  }
+}
+
+interface FakeTimer {
+  id: number;
+  wakeAtMs: number;
+  unref: boolean;
+  resolve: () => void;
+  reject: (err: unknown) => void;
+  signal?: AbortSignal;
+  onAbort?: () => void;
+}
+
+/**
+ * Deterministic auto-advancing fake clock so parallel timeouts, concurrency limiters,
+ * and TTL expirations run in microseconds with zero real wall-clock sleep.
+ */
+export class FakePerfClock implements PerfClock {
+  private currentMs: number;
+  private nextId = 1;
+  private timers: FakeTimer[] = [];
+  private pumping = false;
+  private readonly autoAdvance: boolean;
+
+  constructor(initialMs = 0, opts: { autoAdvance?: boolean } = {}) {
+    this.currentMs = initialMs;
+    this.autoAdvance = opts.autoAdvance ?? true;
+  }
+
+  nowMs(): number {
+    return this.currentMs;
+  }
+
+  advanceBy(deltaMs: number): void {
+    if (deltaMs < 0) throw new Error("Cannot rewind FakePerfClock");
+    this.advanceTo(this.currentMs + deltaMs);
+  }
+
+  advanceTo(targetMs: number): void {
+    while (true) {
+      this.timers.sort((a, b) => a.wakeAtMs - b.wakeAtMs || a.id - b.id);
+      const next = this.timers[0];
+      if (!next || next.wakeAtMs > targetMs) break;
+      this.timers.shift();
+      this.currentMs = next.wakeAtMs;
+      if (next.signal && next.onAbort) {
+        next.signal.removeEventListener("abort", next.onAbort);
+      }
+      next.resolve();
+    }
+    if (targetMs > this.currentMs) {
+      this.currentMs = targetMs;
+    }
+  }
+
+  sleep(ms: number, signal?: AbortSignal, opts?: { unref?: boolean }): Promise<void> {
+    if (signal?.aborted) {
+      return Promise.reject(new DOMException("Aborted", "AbortError"));
+    }
+    const clamped = Math.max(0, ms);
+    return new Promise<void>((resolve, reject) => {
+      const id = this.nextId++;
+      const entry: FakeTimer = {
+        id,
+        wakeAtMs: this.currentMs + clamped,
+        unref: Boolean(opts?.unref),
+        resolve,
+        reject,
+        signal,
+      };
+      if (signal) {
+        const onAbort = () => {
+          const idx = this.timers.findIndex((t) => t.id === id);
+          if (idx !== -1) this.timers.splice(idx, 1);
+          reject(new DOMException("Aborted", "AbortError"));
+        };
+        entry.onAbort = onAbort;
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+      this.timers.push(entry);
+      if (this.autoAdvance) {
+        this.schedulePump();
+      }
+    });
+  }
+
+  private schedulePump(): void {
+    if (this.pumping) return;
+    this.pumping = true;
+    let depth = 0;
+    const drain = () => {
+      depth += 1;
+      if (depth < 8) {
+        queueMicrotask(drain);
+        return;
+      }
+      this.pumping = false;
+      if (!this.timers.some((t) => !t.unref) || this.timers.length === 0) return;
+      this.timers.sort((a, b) => a.wakeAtMs - b.wakeAtMs || a.id - b.id);
+      this.advanceTo(this.timers[0]!.wakeAtMs);
+      if (this.timers.some((t) => !t.unref)) {
+        this.schedulePump();
+      }
+    };
+    queueMicrotask(drain);
+  }
+}
+
+function linkAbortSignal(parent?: AbortSignal): { controller: AbortController; cleanup: () => void } {
+  const controller = new AbortController();
+  if (!parent) return { controller, cleanup: () => {} };
+  if (parent.aborted) {
+    controller.abort(parent.reason);
+    return { controller, cleanup: () => {} };
+  }
+  const onAbort = () => controller.abort(parent.reason);
+  parent.addEventListener("abort", onAbort, { once: true });
+  return {
+    controller,
+    cleanup: () => parent.removeEventListener("abort", onAbort),
+  };
+}
+
+/**
+ * Bounded semaphore / concurrency limiter tracking peak in-flight tasks and supporting
+ * immediate queue eviction if a caller's `AbortSignal` fires while waiting for a slot.
+ */
+export class ConcurrencyLimiter {
+  public readonly concurrency: number;
+  private active = 0;
+  private peakActiveCount = 0;
+  private readonly queue: Array<{
+    grant: () => void;
+    reject: (err: unknown) => void;
+    signal?: AbortSignal;
+    onAbort?: () => void;
+  }> = [];
+
+  constructor(concurrency: number) {
+    if (!Number.isInteger(concurrency) || concurrency < 1) {
+      throw new RangeError(`concurrency must be an integer >= 1, got ${concurrency}`);
+    }
+    this.concurrency = concurrency;
+  }
+
+  activeCount(): number {
+    return this.active;
+  }
+
+  pendingCount(): number {
+    return this.queue.length;
+  }
+
+  peakActive(): number {
+    return this.peakActiveCount;
+  }
+
+  async run<T>(fn: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    await this.acquire(signal);
+    try {
+      return await fn();
+    } finally {
+      this.release();
+    }
+  }
+
+  private acquire(signal?: AbortSignal): Promise<void> {
+    if (signal?.aborted) {
+      return Promise.reject(new DOMException("Aborted", "AbortError"));
+    }
+    if (this.active < this.concurrency) {
+      this.active += 1;
+      if (this.active > this.peakActiveCount) this.peakActiveCount = this.active;
+      return Promise.resolve();
+    }
+
+    return new Promise<void>((resolve, reject) => {
+      const waiter: {
+        grant: () => void;
+        reject: (err: unknown) => void;
+        signal?: AbortSignal;
+        onAbort?: () => void;
+      } = {
+        grant: () => {
+          if (waiter.signal && waiter.onAbort) {
+            waiter.signal.removeEventListener("abort", waiter.onAbort);
+          }
+          this.active += 1;
+          if (this.active > this.peakActiveCount) this.peakActiveCount = this.active;
+          resolve();
+        },
+        reject,
+        signal,
+      };
+
+      if (signal) {
+        const onAbort = () => {
+          const idx = this.queue.indexOf(waiter);
+          if (idx !== -1) this.queue.splice(idx, 1);
+          reject(new DOMException("Aborted", "AbortError"));
+        };
+        waiter.onAbort = onAbort;
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+
+      this.queue.push(waiter);
+    });
+  }
+
+  private release(): void {
+    this.active -= 1;
+    while (this.queue.length > 0 && this.active < this.concurrency) {
+      const next = this.queue.shift()!;
+      if (next.signal?.aborted) continue;
+      next.grant();
+      break;
+    }
+  }
+}
+
+export interface ParallelToolTask<T = unknown> {
+  id: string;
+  toolName: string;
+  timeoutMs?: number;
+  execute: (ctx: { signal: AbortSignal }) => Promise<T>;
+}
+
+export type ParallelToolItemResult<T = unknown> =
+  | { id: string; toolName: string; status: "ok"; value: T; durationMs: number }
+  | { id: string; toolName: string; status: "timed_out"; error: string; durationMs: number }
+  | { id: string; toolName: string; status: "cancelled"; error: string; durationMs: number }
+  | { id: string; toolName: string; status: "error"; error: string; durationMs: number };
+
+export interface RunParallelToolsOptions {
+  concurrency?: number;
+  defaultTimeoutMs?: number;
+  signal?: AbortSignal;
+  clock?: PerfClock;
+}
+
+/**
+ * Execute multiple tool calls in parallel under a `ConcurrencyLimiter`, with independent
+ * per-tool timeouts and parent `AbortSignal` propagation. Preserves input array order.
+ */
+export async function runParallelTools<T = unknown>(
+  tasks: readonly ParallelToolTask<T>[],
+  opts: RunParallelToolsOptions = {},
+): Promise<{
+  results: ParallelToolItemResult<T>[];
+  wallTimeMs: number;
+  peakConcurrency: number;
+}> {
+  const clock = opts.clock ?? new HighResSystemClock();
+  const limiter = new ConcurrencyLimiter(opts.concurrency ?? Math.max(1, tasks.length));
+  const batchStart = clock.nowMs();
+
+  const results = await Promise.all(
+    tasks.map((task): Promise<ParallelToolItemResult<T>> =>
+      limiter
+        .run<ParallelToolItemResult<T>>(async (): Promise<ParallelToolItemResult<T>> => {
+          const start = clock.nowMs();
+          const timeoutMs = task.timeoutMs ?? opts.defaultTimeoutMs;
+          const { controller, cleanup } = linkAbortSignal(opts.signal);
+          let timedOut = false;
+
+          if (timeoutMs !== undefined && timeoutMs > 0) {
+            void clock
+              .sleep(timeoutMs, controller.signal, { unref: true })
+              .then(() => {
+                if (!controller.signal.aborted) {
+                  timedOut = true;
+                  controller.abort(new Error(`Tool '${task.toolName}' timed out after ${timeoutMs}ms`));
+                }
+              })
+              .catch(() => {});
+          }
+
+          try {
+            const value = await task.execute({ signal: controller.signal });
+            cleanup();
+            if (!controller.signal.aborted) controller.abort();
+            return {
+              id: task.id,
+              toolName: task.toolName,
+              status: "ok",
+              value,
+              durationMs: Math.max(0, clock.nowMs() - start),
+            };
+          } catch (err) {
+            cleanup();
+            if (!controller.signal.aborted) controller.abort();
+            const durationMs = Math.max(0, clock.nowMs() - start);
+            if (timedOut) {
+              return {
+                id: task.id,
+                toolName: task.toolName,
+                status: "timed_out",
+                error: `Timed out after ${timeoutMs}ms`,
+                durationMs,
+              };
+            }
+            if (opts.signal?.aborted || (err instanceof DOMException && err.name === "AbortError")) {
+              return {
+                id: task.id,
+                toolName: task.toolName,
+                status: "cancelled",
+                error: "Cancelled",
+                durationMs,
+              };
+            }
+            return {
+              id: task.id,
+              toolName: task.toolName,
+              status: "error",
+              error: err instanceof Error ? err.message : String(err),
+              durationMs,
+            };
+          }
+        }, opts.signal)
+        .catch((_err): ParallelToolItemResult<T> => ({
+          id: task.id,
+          toolName: task.toolName,
+          status: "cancelled",
+          error: "Cancelled while queued",
+          durationMs: 0,
+        })),
+    ),
+  );
+
+  return {
+    results,
+    wallTimeMs: Math.max(0, clock.nowMs() - batchStart),
+    peakConcurrency: limiter.peakActive(),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Fan-Out / Fan-In with Partial Results
+// ---------------------------------------------------------------------------
+
+export interface FanOutBranchTask<T> {
+  branchId: string;
+  timeoutMs?: number;
+  run: (ctx: { signal: AbortSignal }) => Promise<T>;
+}
+
+export interface PartialFanOutResult<T> {
+  status: "all_succeeded" | "partial" | "all_failed" | "cancelled";
+  /** Values from succeeded branches in declaration order (`branchId` + `value`). */
+  succeeded: Array<{ branchId: string; index: number; value: T; durationMs: number }>;
+  /** Failures / timeouts / cancellations with reasons. */
+  failed: Array<{
+    branchId: string;
+    index: number;
+    reason: string;
+    kind: "error" | "timed_out" | "cancelled";
+    durationMs: number;
+  }>;
+  /** Declaration-ordered union across all branches. */
+  ordered: Array<
+    | { branchId: string; index: number; ok: true; value: T; durationMs: number }
+    | { branchId: string; index: number; ok: false; kind: "error" | "timed_out" | "cancelled"; reason: string; durationMs: number }
+  >;
+  wallTimeMs: number;
+}
+
+/**
+ * Execute branches in parallel and fan-in partial results cleanly even when some branches
+ * throw or time out, never discarding healthy sibling results.
+ */
+export async function fanOutWithPartialResults<T>(
+  branches: readonly FanOutBranchTask<T>[],
+  opts: { concurrency?: number; defaultTimeoutMs?: number; signal?: AbortSignal; clock?: PerfClock } = {},
+): Promise<PartialFanOutResult<T>> {
+  const batch = await runParallelTools<T>(
+    branches.map((b) => ({
+      id: b.branchId,
+      toolName: b.branchId,
+      timeoutMs: b.timeoutMs,
+      execute: b.run,
+    })),
+    opts,
+  );
+
+  const succeeded: PartialFanOutResult<T>["succeeded"] = [];
+  const failed: PartialFanOutResult<T>["failed"] = [];
+  const ordered: PartialFanOutResult<T>["ordered"] = [];
+
+  batch.results.forEach((r, index) => {
+    if (r.status === "ok") {
+      succeeded.push({ branchId: r.id, index, value: r.value, durationMs: r.durationMs });
+      ordered.push({ branchId: r.id, index, ok: true, value: r.value, durationMs: r.durationMs });
+    } else {
+      failed.push({
+        branchId: r.id,
+        index,
+        reason: r.error,
+        kind: r.status,
+        durationMs: r.durationMs,
+      });
+      ordered.push({
+        branchId: r.id,
+        index,
+        ok: false,
+        kind: r.status,
+        reason: r.error,
+        durationMs: r.durationMs,
+      });
+    }
+  });
+
+  let status: PartialFanOutResult<T>["status"];
+  if (opts.signal?.aborted && succeeded.length === 0) {
+    status = "cancelled";
+  } else if (failed.length === 0) {
+    status = "all_succeeded";
+  } else if (succeeded.length > 0) {
+    status = "partial";
+  } else {
+    status = "all_failed";
+  }
+
+  return {
+    status,
+    succeeded,
+    failed,
+    ordered,
+    wallTimeMs: batch.wallTimeMs,
+  };
+}
