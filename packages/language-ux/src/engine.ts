@@ -1,6 +1,5 @@
 // Copyright (c) the project owner
 
-import { normalizeLocaleDigits } from "./bidi.js";
 import { arabicPack, normalizeArabicSurface } from "./packs/ar.js";
 import { englishPack } from "./packs/en.js";
 import { frenchPack, germanPack, hindiPack, portuguesePack, spanishPack } from "./packs/others.js";

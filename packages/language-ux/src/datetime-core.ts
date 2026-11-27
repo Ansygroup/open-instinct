@@ -5,7 +5,7 @@
  */
 import type { DateTimeCandidate, DateTimeParseResult, SupportedLocaleId } from "./types.js";
 
-export interface WallClock {
+interface WallClock {
   year: number;
   month: number; // 1..12
   day: number; // 1..31
@@ -32,7 +32,7 @@ export function pad2(n: number): string {
   return String(n).padStart(2, "0");
 }
 
-export function formatLocalIso(y: number, m: number, d: number, hh: number, mm: number, ss = 0): string {
+function formatLocalIso(y: number, m: number, d: number, hh: number, mm: number, ss = 0): string {
   return `${y}-${pad2(m)}-${pad2(d)}T${pad2(hh)}:${pad2(mm)}:${pad2(ss)}`;
 }
 
@@ -63,7 +63,7 @@ export function extractWallClock(instant: Date, timeZone: string): WallClock {
   return { year, month, day, hour, minute, second, weekday };
 }
 
-export function wallClockToUtcDate(
+function wallClockToUtcDate(
   year: number,
   month: number,
   day: number,

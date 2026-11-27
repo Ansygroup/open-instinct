@@ -17,7 +17,6 @@ import type {
   DecayOptions,
   DecayReport,
   FactExplanation,
-  FactHistoryEvent,
   FactProvenance,
   LearnOptions,
   LearnReport,
@@ -116,8 +115,9 @@ export function clipExcerpt(text: string | undefined): string | undefined {
   return flat.slice(0, MAX_EXCERPT_CHARS - 1) + "…";
 }
 
+// Keep the category argument for callers; the check uses only key, value and tags.
 export function detectHighImpact(
-  category: MemoryCategory,
+  _category: MemoryCategory,
   key: string,
   value: string,
   tags: readonly string[] = [],

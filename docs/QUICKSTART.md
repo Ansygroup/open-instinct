@@ -1,6 +1,6 @@
 # Open Instinct Super quickstart
 
-New here? Start with the [plain-English overview](OVERVIEW.md).
+New here? Start with the [plain-English overview](OVERVIEW.md) or the [owner run guide](OWNER-RUN-GUIDE.md).
 
 This is a local workspace distribution. The launcher serves a same-origin browser console and API on `127.0.0.1`. It never starts real providers or invokes a tool. Do not publish or proxy the fixture listener.
 
@@ -32,4 +32,3 @@ The last command builds each package and runs its suite. See [local checks](./RO
 `start` prints the loopback URL. Visit it in a browser and enter the catalog bearer. For fixtures only, the catalog bearer defaults to `LOCAL_TEST_TOKEN_PLACEHOLDER` when `OI_API_BEARER_TOKEN` is unset. To enable fixture owner decisions, set a separate `OI_API_OWNER_TOKEN` in your local environment before starting; the fixture test value is `LOCAL_OWNER_TOKEN_PLACEHOLDER`. Enter it in the optional owner field. Credentials are not built into the page or put into browser storage. Without an owner token, the owner endpoints are disabled. If you enter one, only approvals and skill promotions become actionable; live chat and permission revocation are not wired here.
 
 `start [port]` also accepts `OI_SUPER_PORT` (defaults to `8765`). `OI_SUPER_STATE_DIR` selects the local journal directory (defaults to `~/.open-instinct-super`). Stop the fixture server before changing policy or writing a snapshot. The launcher uses a single-writer lock file. After a hard kill, confirm **no writer is running** before removing a stale `.writer-lock`; replay the journal before restarting. Do not delete commits to recover a damaged snapshot—inspect the directory and the full replay first. `policy set` takes a typed JSON leaf under `voice`, `toolRuntime`, `permissionBroker`, or `regretModel`. It never changes upstream defaults. `eval` runs a fixture replay and does not start a listener. `check` gates on supported Node before running architecture and benchmark checks.
-EOF

@@ -110,7 +110,7 @@ export function startFixtureServer({ directory, port, env }: { directory: string
   } catch (error) { release(); throw error; }
 }
 
-export function setPolicyLeaf(policy: OwnerPolicyStore, path: string, value: unknown) {
+function setPolicyLeaf(policy: OwnerPolicyStore, path: string, value: unknown) {
   const [group, ...keys] = path.split(".");
   if (!group || !keys.length || !["voice", "toolRuntime", "permissionBroker", "regretModel"].includes(group)) throw new Error("Unknown or read-only owner setting");
   let schema: unknown = AUTONOMOUS_OWNER_POLICY_DEFAULTS;
