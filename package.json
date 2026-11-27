@@ -18,7 +18,8 @@
     "smoke": "pnpm --filter @open-instinct/server run smoke",
     "clean": "pnpm -r --filter './packages/*' exec rm -rf dist",
     "instinct": "node packages/cli/dist/bin.js",
-    "check": "pnpm run build && pnpm run test && pnpm run smoke"
+    "check:arch": "node tools/check-architecture.mjs",
+    "check": "node tools/check-architecture.mjs && pnpm run build && pnpm run test && pnpm run smoke"
   },
   "devDependencies": {
     "@open-instinct/cli": "workspace:*",
