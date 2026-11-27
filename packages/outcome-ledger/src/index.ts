@@ -26,3 +26,6 @@ export {
   type SelfAuditVerificationResult,
   type WeakSpotReport,
 } from "./verification.js";
+
+export * from "./journal.js";
+export * from "./wake-scheduler.js";

@@ -241,12 +241,15 @@ export class OwnerPolicyStore {
   private readonly rules = new Map<string, ScopedPolicyRule>();
   private readonly auditEntries: OwnerPolicyAuditEntry[] = [];
   private ruleSeq = 1;
+  readonly #auditSink?: (entry: OwnerPolicyAuditEntry) => void;
 
   constructor(options?: {
     nowMs?: () => number;
     initialPatch?: OwnerPolicyPatch;
     actor?: string;
+    auditSink?: (entry: OwnerPolicyAuditEntry) => void;
   }) {
+    this.#auditSink = options?.auditSink;
     this.nowMs = options?.nowMs ?? (() => Date.now());
     this.state = structuredClone(AUTONOMOUS_OWNER_POLICY_DEFAULTS);
     this.appendAudit(
@@ -530,13 +533,15 @@ export class OwnerPolicyStore {
     summary: string,
     snapshotSummary: Record<string, unknown>,
   ): void {
-    this.auditEntries.push({
+    const entry: OwnerPolicyAuditEntry = {
       seq: this.auditEntries.length + 1,
       timestampMs: this.nowMs(),
       actor,
       changeKind,
       summary,
       snapshotSummary: structuredClone(snapshotSummary),
-    });
+    };
+    this.#auditSink?.(structuredClone(entry));
+    this.auditEntries.push(entry);
   }
 }

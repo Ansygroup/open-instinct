@@ -35,6 +35,8 @@ export function isArtifactRef(value: unknown): value is ArtifactRef {
 export class ContentHashArtifactStore {
   private readonly blobs = new Map<`sha256:${string}`, StoredArtifact>();
 
+  constructor(private readonly backing?: { persistBlob(blob: StoredArtifact): void; readBlob(ref: string): string | undefined }) {}
+
   public get size(): number {
     return this.blobs.size;
   }
@@ -52,12 +54,14 @@ export class ContentHashArtifactStore {
     const digest = createHash("sha256").update(buf).digest("hex");
     const ref: `sha256:${string}` = `sha256:${digest}`;
     if (!this.blobs.has(ref)) {
-      this.blobs.set(ref, {
+      const blob: StoredArtifact = {
         ref,
         byteLength: buf.byteLength,
         contentType: "text/plain",
         data: text,
-      });
+      };
+      this.backing?.persistBlob(blob);
+      this.blobs.set(ref, blob);
     }
     const preview = text.length > previewChars ? `${text.slice(0, previewChars)}...` : text;
     return {
@@ -74,12 +78,14 @@ export class ContentHashArtifactStore {
     const digest = createHash("sha256").update(buf).digest("hex");
     const ref: `sha256:${string}` = `sha256:${digest}`;
     if (!this.blobs.has(ref)) {
-      this.blobs.set(ref, {
+      const blob: StoredArtifact = {
         ref,
         byteLength: buf.byteLength,
         contentType: "application/json",
         data: serialized,
-      });
+      };
+      this.backing?.persistBlob(blob);
+      this.blobs.set(ref, blob);
     }
     const preview =
       serialized.length > previewChars ? `${serialized.slice(0, previewChars)}...` : serialized;
@@ -97,9 +103,9 @@ export class ContentHashArtifactStore {
 
   public resolveValue(value: unknown): unknown {
     if (isArtifactRef(value)) {
-      const stored = this.blobs.get(value.__artifactRef);
-      if (!stored) return value;
-      return stored.contentType === "application/json" ? JSON.parse(stored.data) : stored.data;
+      const data = this.blobs.get(value.__artifactRef)?.data ?? this.backing?.readBlob(value.__artifactRef);
+      if (data === undefined) return value;
+      return value.contentType === "application/json" ? JSON.parse(data) : data;
     }
     if (Array.isArray(value)) {
       return value.map((item) => this.resolveValue(item));

@@ -52,6 +52,14 @@
     "webConsole.render.20_agents": {
       "maxMeanMs": 0.15,
       "maxP95Ms": 0.4
+    },
+    "outcomeLedger.journal.append": {
+      "maxMeanMs": 6,
+      "maxP95Ms": 15
+    },
+    "outcomeLedger.journal.replay": {
+      "maxMeanMs": 3,
+      "maxP95Ms": 8
     }
   }
 }

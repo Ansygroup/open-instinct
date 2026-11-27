@@ -12,6 +12,7 @@
  */
 
 import fs from "node:fs";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -26,7 +27,7 @@ import {
 import { detectLanguage, parseApprovalVerdict } from "../packages/language-ux/dist/index.js";
 import { MessagePressureController, OrchestraEventLog, replayEventLog } from "../packages/agent-orchestra/dist/index.js";
 import { OwnerPolicyStore } from "../packages/owner-policy/dist/index.js";
-import { OutcomeLedger, SelfAuditVerifier } from "../packages/outcome-ledger/dist/index.js";
+import { JsonlOutcomeJournal, OutcomeLedger, SelfAuditVerifier } from "../packages/outcome-ledger/dist/index.js";
 
 import { RegretVetoPredictor } from "../packages/regret-model/dist/index.js";
 import { SkillLab } from "../packages/skill-lab/dist/index.js";
@@ -240,7 +241,15 @@ export async function runCoreBenchSuite() {
   const view = { chat: [], agents, timeline: [], memory: [], approvals: [], permissions: [] };
   bench.add("webConsole.render.20_agents", () => renderConsole(view));
 
-  return bench.run();
+  const journalDir = fs.mkdtempSync(path.join(tmpdir(), "oi-bench-"));
+  try {
+    const journal = new JsonlOutcomeJournal(journalDir);
+    const row = { kind: "audit", entry: { kind: "fixture", atMs: 0, actor: "fixture", details: {} } };
+    for (let i = 0; i < 20; i++) journal.append([row]);
+    bench.add("outcomeLedger.journal.replay", () => Array.from(journal.replay()), { iterations: 25, warmupIterations: 5 });
+    bench.add("outcomeLedger.journal.append", () => journal.append([row]), { iterations: 25, warmupIterations: 5 });
+    return await bench.run();
+  } finally { fs.rmSync(journalDir, { recursive: true, force: true }); }
 }
 
 export async function checkBenchCli(budgetPath = DEFAULT_BUDGET_PATH) {

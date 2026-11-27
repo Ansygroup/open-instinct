@@ -1,3 +1,4 @@
+import type { OutcomeAudit, OutcomeJournal } from "./journal.js";
 import type { OwnerPolicyStore } from "@open-instinct/owner-policy";
 import { SelfAuditVerifier, type SelfAuditVerificationInput } from "./verification.js";
 // Copyright (c) the project owner
@@ -137,9 +138,33 @@ export class OutcomeLedger {
   private wakeSeq = 1;
 
   readonly #ownerPolicy?: OwnerPolicyStore;
-  constructor(options?: { nowMs?: () => number; ownerPolicy?: OwnerPolicyStore }) {
+  readonly #journal?: OutcomeJournal;
+  readonly #audit: OutcomeAudit[] = [];
+  constructor(options?: { nowMs?: () => number; ownerPolicy?: OwnerPolicyStore; journal?: OutcomeJournal }) {
+    this.#journal = options?.journal;
+    for (const row of this.#journal?.replay() ?? []) {
+      if (row.kind === "audit") this.#audit.push(row.entry);
+      else {
+        this.tasks.set(row.task.taskId, row.task);
+        for (const wake of row.task.followUps) this.wakeSeq = Math.max(this.wakeSeq, (Number(wake.wakeId.slice(5)) || 0) + 1);
+      }
+    }
     this.#ownerPolicy = options?.ownerPolicy;
     this.nowMs = options?.nowMs ?? (() => Date.now());
+  }
+
+  public recordAudit(entry: OutcomeAudit): void {
+    const owned = structuredClone(entry);
+    this.#journal?.append([{ kind: "audit", entry: owned }]);
+    this.#audit.push(owned);
+  }
+
+  public auditRecords(): readonly OutcomeAudit[] { return structuredClone(this.#audit); }
+
+  #commit(...tasks: OutcomeTaskRecord[]): void {
+    if (!tasks.length) return;
+    this.#journal?.append(tasks.map(task => ({ kind: "task", task })));
+    for (const task of tasks) this.tasks.set(task.taskId, task);
   }
 
   public openTask(input: OpenTaskInput): {
@@ -147,7 +172,10 @@ export class OutcomeLedger {
     fastAckMessage: string;
   } {
     const now = this.nowMs();
-    const taskId = input.taskId ?? `task-${this.taskSeq++}`;
+    let taskId = input.taskId;
+    if (taskId === undefined) {
+      do { taskId = `task-${this.taskSeq++}`; } while (this.tasks.has(taskId));
+    }
     if (this.tasks.has(taskId)) throw new Error("Task ID already exists");
     const dueAtMs = input.dueAtMs ?? now + (input.defaultSlaMs ?? 300_000);
     const shortReq =
@@ -178,7 +206,7 @@ export class OutcomeLedger {
       fastAckMessage,
     };
 
-    this.tasks.set(taskId, rec);
+    this.#commit(rec);
     return { task: structuredClone(rec), fastAckMessage };
   }
 
@@ -197,6 +225,7 @@ export class OutcomeLedger {
       reason,
     };
     rec.followUps.push(wake);
+    this.#commit(rec);
     return structuredClone(wake);
   }
 
@@ -209,6 +238,7 @@ export class OutcomeLedger {
       ...evidence,
       recordedAtMs: this.nowMs(),
     });
+    this.#commit(rec);
     return structuredClone(rec);
   }
 
@@ -257,6 +287,7 @@ export class OutcomeLedger {
     rec.closedAtMs = now;
     rec.headlineResult = input.headlineResult;
     const report = this.sealSingleCompletionReport(rec, now);
+    this.#commit(rec);
     return { task: structuredClone(rec), completionReport: report };
   }
 
@@ -284,6 +315,7 @@ export class OutcomeLedger {
     }
 
     const report = this.sealSingleCompletionReport(rec, now);
+    this.#commit(rec);
     return { task: structuredClone(rec), completionReport: report };
   }
 
@@ -298,6 +330,7 @@ export class OutcomeLedger {
       return null;
     }
     (rec as unknown as { _reportConsumed?: boolean })._reportConsumed = true;
+    this.#commit(rec);
     return rec.completionReportMessage;
   }
 
@@ -309,30 +342,31 @@ export class OutcomeLedger {
     firedWakes: Array<{ taskId: string; ownerId: string; wake: FollowUpWake }>;
     overdueTasks: OutcomeTaskRecord[];
   } {
+    const due = this.pendingWakes();
+    for (const { taskId, wake } of due) this.acknowledgeWake(taskId, wake.wakeId);
+    return {
+      firedWakes: due.map(item => ({ ...item, wake: { ...item.wake, firedAtMs: this.nowMs() } })),
+      overdueTasks: this.listTasks().filter(task => !this.isClosed(task.state) && task.dueAtMs < this.nowMs()),
+    };
+  }
+
+  public pendingWakes(): Array<{ taskId: string; ownerId: string; wake: FollowUpWake }> {
     const now = this.nowMs();
-    const firedWakes: Array<{ taskId: string; ownerId: string; wake: FollowUpWake }> = [];
-    const overdueTasks: OutcomeTaskRecord[] = [];
-
-    for (const rec of this.tasks.values()) {
-      if (this.isClosed(rec.state)) continue;
-
-      for (const wake of rec.followUps) {
-        if (wake.firedAtMs === undefined && wake.wakeAtMs <= now) {
-          wake.firedAtMs = now;
-          firedWakes.push({
-            taskId: rec.taskId,
-            ownerId: rec.ownerId,
-            wake: structuredClone(wake),
-          });
-        }
-      }
-
-      if (rec.dueAtMs < now) {
-        overdueTasks.push(structuredClone(rec));
+    const due: Array<{ taskId: string; ownerId: string; wake: FollowUpWake }> = [];
+    for (const task of this.tasks.values()) if (!this.isClosed(task.state)) {
+      for (const wake of task.followUps) if (wake.firedAtMs === undefined && wake.wakeAtMs <= now) {
+        due.push({ taskId: task.taskId, ownerId: task.ownerId, wake: structuredClone(wake) });
       }
     }
+    return due.sort((a, b) => a.wake.wakeAtMs - b.wake.wakeAtMs);
+  }
 
-    return { firedWakes, overdueTasks };
+  public acknowledgeWake(taskId: string, wakeId: string): void {
+    const task = this.requireTask(taskId);
+    const wake = task.followUps.find(item => item.wakeId === wakeId);
+    if (!wake || wake.firedAtMs !== undefined) return;
+    wake.firedAtMs = this.nowMs();
+    this.#commit(task);
   }
 
   /**
@@ -342,8 +376,9 @@ export class OutcomeLedger {
   public sweepOverdueToFailed(): OutcomeTaskRecord[] {
     const now = this.nowMs();
     const swept: OutcomeTaskRecord[] = [];
-    for (const rec of this.tasks.values()) {
-      if (!this.isClosed(rec.state) && now > rec.dueAtMs) {
+    for (const stored of this.tasks.values()) {
+      if (!this.isClosed(stored.state) && now > stored.dueAtMs) {
+        const rec = structuredClone(stored);
         rec.state = "failed";
         rec.closedAtMs = now;
         rec.headlineResult = `Timed out on: ${rec.requestText}`;
@@ -353,7 +388,8 @@ export class OutcomeLedger {
         swept.push(structuredClone(rec));
       }
     }
-    return swept;
+    this.#commit(...swept);
+    return structuredClone(swept);
   }
 
   public getTask(taskId: string): OutcomeTaskRecord | undefined {
@@ -401,6 +437,6 @@ export class OutcomeLedger {
   private requireTask(taskId: string): OutcomeTaskRecord {
     const rec = this.tasks.get(taskId);
     if (!rec) throw new Error(`Unknown ledger task '${taskId}'`);
-    return rec;
+    return structuredClone(rec);
   }
 }
