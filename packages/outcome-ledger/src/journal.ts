@@ -2,11 +2,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { WakeEffectRecord } from "./wake-effects.js";
 import type { OutcomeTaskRecord } from "./ledger.js";
 import type { OwnerPolicyAuditEntry } from "@open-instinct/owner-policy";
 
 export type OutcomeAudit = OwnerPolicyAuditEntry | { kind: string; atMs: number; actor: string; details: Record<string, unknown> };
-export type JournalRow = { kind: "task"; task: OutcomeTaskRecord } | { kind: "audit"; entry: OutcomeAudit };
+export type JournalRow = { kind: "task"; task: OutcomeTaskRecord } | { kind: "audit"; entry: OutcomeAudit } | { kind: "effect"; effect: WakeEffectRecord };
 export interface OutcomeJournal { replay(): Iterable<JournalRow>; append(rows: readonly JournalRow[]): void }
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const segment = /^\d{12}\.jsonl$/;
@@ -33,7 +34,7 @@ export class JsonlOutcomeJournal implements OutcomeJournal {
       if (!text.endsWith("\n")) throw new Error("Incomplete committed journal segment");
       for (const line of text.trimEnd().split("\n")) {
         const row = JSON.parse(line) as JournalRow;
-        if (!row || (row.kind === "task" ? typeof row.task?.taskId !== "string" : row.kind !== "audit" || !row.entry)) throw new Error("Invalid journal record");
+        if (!row || (row.kind === "task" ? typeof row.task?.taskId !== "string" : row.kind === "audit" ? !row.entry : row.kind !== "effect" || typeof row.effect?.key !== "string")) throw new Error("Invalid journal record");
         yield row;
       }
     }

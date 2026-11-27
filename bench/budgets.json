@@ -76,6 +76,10 @@
     "webConsole.refresh.20_agents": {
       "maxMeanMs": 1,
       "maxP95Ms": 3
+    },
+    "outcomeLedger.idempotentWake": {
+      "maxMeanMs": 0.35,
+      "maxP95Ms": 0.8
     }
   }
 }

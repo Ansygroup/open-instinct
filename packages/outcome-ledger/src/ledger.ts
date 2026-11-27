@@ -1,3 +1,4 @@
+import type { WakeEffectRecord } from "./wake-effects.js";
 import type { OutcomeAudit, OutcomeJournal } from "./journal.js";
 import type { OwnerPolicyStore } from "@open-instinct/owner-policy";
 import { SelfAuditVerifier, type SelfAuditVerificationInput } from "./verification.js";
@@ -142,11 +143,13 @@ export class OutcomeLedger {
 
   readonly #ownerPolicy?: OwnerPolicyStore;
   readonly #journal?: OutcomeJournal;
+  readonly #effects = new Map<string, WakeEffectRecord>();
   readonly #audit: OutcomeAudit[] = [];
   constructor(options?: { nowMs?: () => number; ownerPolicy?: OwnerPolicyStore; journal?: OutcomeJournal }) {
     this.#journal = options?.journal;
     for (const row of this.#journal?.replay() ?? []) {
       if (row.kind === "audit") this.#audit.push(row.entry);
+      else if (row.kind === "effect") this.#effects.set(row.effect.key, row.effect);
       else {
         this.#tasks.set(row.task.taskId, row.task);
         for (const wake of row.task.followUps) this.wakeSeq = Math.max(this.wakeSeq, (Number(wake.wakeId.slice(5)) || 0) + 1);
@@ -163,6 +166,32 @@ export class OutcomeLedger {
   }
 
   public auditRecords(): readonly OutcomeAudit[] { return structuredClone(this.#audit); }
+
+  public getWakeEffect(key: string): WakeEffectRecord | undefined { return structuredClone(this.#effects.get(key)); }
+
+  public planWakeEffect(effect: WakeEffectRecord): WakeEffectRecord {
+    const existing = this.#effects.get(effect.key);
+    if (existing) return structuredClone(existing);
+    const task = this.requireTask(effect.taskId);
+    if (effect.state !== "planned" || !task.followUps.some(wake => wake.wakeId === effect.wakeId && wake.firedAtMs === undefined)) {
+      throw new Error("Effects require a pending wake");
+    }
+    const owned = structuredClone(effect);
+    this.#journal?.append([{ kind: "effect", effect: owned }]);
+    this.#effects.set(owned.key, owned);
+    return structuredClone(owned);
+  }
+
+  /** A durable local application receipt. For journal-local effects the receipt payload is the effect. */
+  public markWakeEffectApplied(key: string): boolean {
+    const effect = this.#effects.get(key);
+    if (!effect) throw new Error("Unknown wake effect");
+    if (effect.state === "applied") return false;
+    const applied = { ...effect, state: "applied" as const };
+    this.#journal?.append([{ kind: "effect", effect: applied }]);
+    this.#effects.set(key, applied);
+    return true;
+  }
 
   #commit(...tasks: OutcomeTaskRecord[]): void {
     if (!tasks.length) return;

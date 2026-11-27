@@ -27,7 +27,7 @@ import {
 import { detectLanguage, parseApprovalVerdict } from "../packages/language-ux/dist/index.js";
 import { MessagePressureController, OrchestraEventLog, replayEventLog } from "../packages/agent-orchestra/dist/index.js";
 import { OwnerPolicyStore } from "../packages/owner-policy/dist/index.js";
-import { JsonlOutcomeJournal, OutcomeLedger, SelfAuditVerifier } from "../packages/outcome-ledger/dist/index.js";
+import { createEffectWakeScheduler, JsonlOutcomeJournal, OutcomeLedger, SelfAuditVerifier } from "../packages/outcome-ledger/dist/index.js";
 
 import { calibrateReplay, RegretVetoPredictor } from "../packages/regret-model/dist/index.js";
 import { SkillLab } from "../packages/skill-lab/dist/index.js";
@@ -268,6 +268,13 @@ export async function runCoreBenchSuite() {
 
   const calibrationRows = Array.from({ length: 500 }, (_, i) => ({ score: (i % 100) / 100, veto: i % 3 === 0 }));
   bench.add("regretModel.calibrate.500_rows", () => calibrateReplay(calibrationRows, 350));
+
+  bench.add("outcomeLedger.idempotentWake", async () => {
+    const ledger = new OutcomeLedger({ nowMs: () => 20 });
+    ledger.openTask({ taskId: "fixture", ownerId: "fixture", requestText: "fixture" });
+    ledger.scheduleFollowUp("fixture", 10, "fixture wake");
+    return createEffectWakeScheduler(ledger, { plan: () => ({ kind: "fixture", payload: {} }) }).tick();
+  });
 
   const journalDir = fs.mkdtempSync(path.join(tmpdir(), "oi-bench-"));
   try {
