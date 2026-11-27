@@ -1,7 +1,7 @@
 {
   "name": "@open-instinct/finance-fixtures",
   "version": "0.1.0",
-  "description": "Small, immutable, synthetic-only finance datasets for offline tests and examples",
+  "description": "Synthetic-only offline finance fixtures, indicators, risk metrics, and paper backtests",
   "license": "UNLICENSED",
   "type": "module",
   "main": "./dist/index.js",
