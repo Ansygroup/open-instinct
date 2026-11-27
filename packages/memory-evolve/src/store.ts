@@ -16,6 +16,10 @@ import type {
   CorrectFactResult,
   DecayOptions,
   DecayReport,
+  FactExplanation,
+  FactHistoryEvent,
+  FactProvenance,
+  LearnOptions,
   LearnReport,
   MemoryCategory,
   MemoryExtractor,
@@ -25,10 +29,12 @@ import type {
   MemorySource,
   MergeOptions,
   MergeReport,
+  ProvenanceInput,
   ScoredMemoryFact,
 } from "./types.js";
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+export const MAX_EXCERPT_CHARS = 200;
 
 export const DEFAULT_SOURCE_CONFIDENCE: Readonly<Record<MemorySource, number>> = {
   user_correction: 1.0,
@@ -53,6 +59,106 @@ export const DEFAULT_HALF_LIFE_DAYS: Readonly<Record<MemoryCategory, number>> = 
   fact: 45,
 };
 
+/**
+ * Bilingual cues identifying high-impact facts (addresses, allergies/medical constraints,
+ * bank/account details, money/spending limits) that require periodic re-verification.
+ */
+const HIGH_IMPACT_TOKENS = new Set([
+  // English
+  "address",
+  "street",
+  "apartment",
+  "home_address",
+  "office_address",
+  "allergy",
+  "allergic",
+  "allergies",
+  "medical",
+  "medication",
+  "blood",
+  "account",
+  "iban",
+  "bank",
+  "routing",
+  "wallet",
+  "limit",
+  "budget",
+  "cap",
+  "spend",
+  "money",
+  "salary",
+  // Arabic (normalized form: bare alef, bare yaa, teh marbuta -> ه)
+  "عنوان",
+  "شارع",
+  "شقه",
+  "منزل",
+  "حساسيه",
+  "دواء",
+  "طبي",
+  "فصيله",
+  "حساب",
+  "بنك",
+  "ايبان",
+  "محفظه",
+  "حد",
+  "سقف",
+  "ميزانيه",
+  "مصاريف",
+  "فلوس",
+  "انفاق",
+]);
+
+export function clipExcerpt(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  const flat = text.replace(/\s+/g, " ").trim();
+  if (!flat) return undefined;
+  if (flat.length <= MAX_EXCERPT_CHARS) return flat;
+  return flat.slice(0, MAX_EXCERPT_CHARS - 1) + "…";
+}
+
+export function detectHighImpact(
+  category: MemoryCategory,
+  key: string,
+  value: string,
+  tags: readonly string[] = [],
+): boolean {
+  const combined = `${key.replace(/_/g, " ")} ${value} ${tags.join(" ")}`;
+  const tokens = canonicalTokenSet(combined);
+  for (const tok of tokens) {
+    if (HIGH_IMPACT_TOKENS.has(tok)) return true;
+  }
+  return false;
+}
+
+function buildProvenance(
+  input: ProvenanceInput | undefined,
+  fallbackSpeaker: string,
+  now: Date,
+  fallbackExcerpt?: string,
+): FactProvenance {
+  const excerpt = clipExcerpt(input?.excerpt ?? fallbackExcerpt);
+  return {
+    ...(input?.conversationId ? { conversationId: input.conversationId } : {}),
+    ...(excerpt ? { excerpt } : {}),
+    timestamp: input?.timestamp ?? now.toISOString(),
+    speaker: input?.speaker?.trim() || fallbackSpeaker,
+  };
+}
+
+function cloneFact(f: MemoryFact): MemoryFact {
+  return {
+    ...f,
+    provenance: { ...f.provenance },
+    history: f.history.map((h) => ({
+      ...h,
+      ...(h.provenance ? { provenance: { ...h.provenance } } : {}),
+      ...(h.relatedFactIds ? { relatedFactIds: [...h.relatedFactIds] } : {}),
+    })),
+    tags: [...f.tags],
+    supersedesIds: [...f.supersedesIds],
+  };
+}
+
 export interface MemoryStoreOptions {
   backend?: MemoryPersistenceBackend;
   now?: () => Date;
@@ -64,6 +170,8 @@ export interface MemoryStoreOptions {
   accessStretchFactor?: number;
   /** Default confidence threshold below which `decay()` archives facts. Default: 0.15. */
   archiveBelowConfidence?: number;
+  /** Age threshold in days after which high-impact facts get `needsReverify: true`. Default: 90 days. */
+  reverifyAfterDays?: number;
 }
 
 function clampConfidence(value: number): number {
@@ -111,6 +219,22 @@ export function computeEffectiveConfidence(
   return clampConfidence(fact.confidence * factor);
 }
 
+/**
+ * Check whether a fact needs owner re-verification at `now`.
+ */
+export function computeNeedsReverify(
+  fact: MemoryFact,
+  now: Date,
+  reverifyAfterDays = 90,
+): boolean {
+  if (fact.status !== "active" || !fact.highImpact) return false;
+  if (fact.needsReverify) return true;
+  const verifiedMs = Date.parse(fact.lastVerifiedAt || fact.createdAt);
+  if (!Number.isFinite(verifiedMs)) return false;
+  const ageDays = (now.getTime() - verifiedMs) / MS_PER_DAY;
+  return ageDays >= reverifyAfterDays;
+}
+
 export class MemoryStore {
   private readonly backend?: MemoryPersistenceBackend;
   private readonly clock: () => Date;
@@ -118,6 +242,7 @@ export class MemoryStore {
   private readonly reinforcementRate: number;
   private readonly accessStretchFactor: number;
   private readonly defaultArchiveThreshold: number;
+  private readonly reverifyAfterDays: number;
   private facts: Map<string, MemoryFact> = new Map();
 
   constructor(options: MemoryStoreOptions = {}) {
@@ -127,11 +252,12 @@ export class MemoryStore {
     this.reinforcementRate = options.reinforcementRate ?? 0.25;
     this.accessStretchFactor = options.accessStretchFactor ?? 0.35;
     this.defaultArchiveThreshold = options.archiveBelowConfidence ?? 0.15;
+    this.reverifyAfterDays = options.reverifyAfterDays ?? 90;
 
     const loaded = this.backend?.load();
     if (loaded) {
       for (const f of loaded.facts) {
-        this.facts.set(f.id, { ...f });
+        this.facts.set(f.id, cloneFact(f));
       }
     }
   }
@@ -141,33 +267,69 @@ export class MemoryStore {
     this.backend.save({
       version: 1,
       savedAt: now.toISOString(),
-      facts: Array.from(this.facts.values()),
+      facts: Array.from(this.facts.values()).map(cloneFact),
     });
   }
 
-  /** Return a defensive copy of a fact by ID. */
-  get(id: string): MemoryFact | undefined {
+  private withComputedFlags(fact: MemoryFact, now: Date): MemoryFact {
+    const copy = cloneFact(fact);
+    copy.needsReverify = computeNeedsReverify(copy, now, this.reverifyAfterDays);
+    return copy;
+  }
+
+  /** Return a defensive copy of a fact by ID (with live `needsReverify` evaluated against the clock). */
+  get(id: string, now?: Date): MemoryFact | undefined {
     const f = this.facts.get(id);
-    return f ? { ...f, tags: [...f.tags], supersedesIds: [...f.supersedesIds] } : undefined;
+    return f ? this.withComputedFlags(f, now ?? this.clock()) : undefined;
   }
 
   /** Return defensive copies of all stored facts (including superseded/archived if requested). */
-  listAll(includeInactive = true): MemoryFact[] {
+  listAll(includeInactive = true, now?: Date): MemoryFact[] {
+    const ts = now ?? this.clock();
     const out: MemoryFact[] = [];
     for (const f of this.facts.values()) {
       if (!includeInactive && f.status !== "active") continue;
-      out.push({ ...f, tags: [...f.tags], supersedesIds: [...f.supersedesIds] });
+      out.push(this.withComputedFlags(f, ts));
     }
     return out;
   }
 
   /**
-   * Add a fact to the store, deduplicating against active facts in the same subject/category:
-   * - If a `lockedByCorrection` fact already governs `(subject, normalizedKey)` with a different value,
-   *   any non-correction `add()` is rejected (`action: "ignored_locked"`) so user corrections always win.
-   * - If an active fact matches in value (exact normalized text or high token similarity without negation conflict),
-   *   its confidence is reinforced (`c' = 1 - (1 - c) * (1 - rate)`) and tags are unioned (`action: "reinforced"`).
-   * - If `source === "user_correction"`, delegates behavior to supersede conflicting facts on the same key.
+   * Mark a fact as freshly verified by the owner, clearing `needsReverify` and recording
+   * a `reverified` event in its why-trace history.
+   */
+  markReverified(id: string, options: { provenance?: ProvenanceInput; now?: Date } = {}): MemoryFact | undefined {
+    const fact = this.facts.get(id);
+    if (!fact || fact.status !== "active") return undefined;
+    const now = options.now ?? this.clock();
+    const iso = now.toISOString();
+    const prov = buildProvenance(options.provenance, fact.subject, now);
+
+    const beforeConf = computeEffectiveConfidence(fact, now, this.accessStretchFactor);
+    const afterConf = fact.lockedByCorrection ? 1.0 : Math.max(beforeConf, DEFAULT_SOURCE_CONFIDENCE.owner_explicit);
+
+    fact.confidence = afterConf;
+    fact.lastVerifiedAt = iso;
+    fact.lastAccessedAt = iso;
+    fact.updatedAt = iso;
+    fact.needsReverify = false;
+    fact.history.push({
+      at: iso,
+      action: "reverified",
+      confidenceBefore: beforeConf,
+      confidenceAfter: afterConf,
+      source: "owner_explicit",
+      provenance: prov,
+      note: "Owner re-verified high-impact fact",
+    });
+
+    this.persist(now);
+    return this.withComputedFlags(fact, now);
+  }
+
+  /**
+   * Add a fact to the store, deduplicating against active facts in the same subject/category,
+   * recording full why-trace provenance, and auto-detecting `highImpact` facts.
    */
   add(input: AddFactInput): AddFactResult {
     const now = input.now ?? this.clock();
@@ -190,19 +352,20 @@ export class MemoryStore {
         category,
         key: input.key,
         newValue: input.value,
+        highImpact: input.highImpact,
+        provenance: input.provenance,
         tags: input.tags,
         now,
       });
       return { fact: corrected.fact, action: "created" };
     }
 
-    // Check active facts for this subject
+    const prov = buildProvenance(input.provenance, subject, now, input.value);
     const activeForSubject = Array.from(this.facts.values()).filter(
       (f) => f.status === "active" && f.subject === subject,
     );
 
-    // 1. User correction precedence guard: if an active locked correction exists for the same key,
-    //    do not allow a conflicting inferred/explicit add() to override or coexist on that key.
+    // 1. User correction precedence guard
     const lockedOnSameKey = activeForSubject.find(
       (f) => f.lockedByCorrection && f.normalizedKey === normKey,
     );
@@ -214,30 +377,34 @@ export class MemoryStore {
 
       if (!sameMeaning) {
         return {
-          fact: {
-            ...lockedOnSameKey,
-            tags: [...lockedOnSameKey.tags],
-            supersedesIds: [...lockedOnSameKey.supersedesIds],
-          },
+          fact: this.withComputedFlags(lockedOnSameKey, now),
           action: "ignored_locked",
         };
       }
-      // Same meaning as the locked correction: merge any new tags & update timestamps
+      const iso = now.toISOString();
       lockedOnSameKey.tags = uniqueStrings([...lockedOnSameKey.tags, ...(input.tags ?? [])]);
-      lockedOnSameKey.updatedAt = now.toISOString();
-      lockedOnSameKey.lastAccessedAt = now.toISOString();
+      if (input.highImpact) lockedOnSameKey.highImpact = true;
+      lockedOnSameKey.updatedAt = iso;
+      lockedOnSameKey.lastAccessedAt = iso;
+      lockedOnSameKey.lastVerifiedAt = iso;
+      lockedOnSameKey.needsReverify = false;
+      lockedOnSameKey.history.push({
+        at: iso,
+        action: "reinforced",
+        confidenceBefore: 1.0,
+        confidenceAfter: 1.0,
+        source,
+        provenance: prov,
+        note: "Confirmed locked correction",
+      });
       this.persist(now);
       return {
-        fact: {
-          ...lockedOnSameKey,
-          tags: [...lockedOnSameKey.tags],
-          supersedesIds: [...lockedOnSameKey.supersedesIds],
-        },
+        fact: this.withComputedFlags(lockedOnSameKey, now),
         action: "reinforced",
       };
     }
 
-    // 2. Deduplication check: same category + (exact normalized value OR high token similarity without polarity conflict)
+    // 2. Deduplication check
     const sameKeyThreshold = Math.min(0.72, this.dedupeSimilarityThreshold);
     const duplicate = activeForSubject.find((f) => {
       if (f.category !== category) return false;
@@ -255,31 +422,49 @@ export class MemoryStore {
     );
 
     if (duplicate) {
+      const iso = now.toISOString();
       const currentEff = computeEffectiveConfidence(duplicate, now, this.accessStretchFactor);
-      const boosted =
-        1 - (1 - Math.max(currentEff, incomingBaseConf)) * (1 - this.reinforcementRate);
-      duplicate.confidence = clampConfidence(boosted);
+      const boosted = clampConfidence(
+        1 - (1 - Math.max(currentEff, incomingBaseConf)) * (1 - this.reinforcementRate),
+      );
+      duplicate.confidence = boosted;
       if (SOURCE_AUTHORITY_RANK[source] > SOURCE_AUTHORITY_RANK[duplicate.source]) {
         duplicate.source = source;
         duplicate.value = input.value.trim();
         duplicate.normalizedValue = normValue;
       }
       duplicate.tags = uniqueStrings([...duplicate.tags, ...(input.tags ?? [])]);
-      duplicate.updatedAt = now.toISOString();
-      duplicate.lastAccessedAt = now.toISOString();
+      if (input.highImpact ?? detectHighImpact(category, input.key, input.value, duplicate.tags)) {
+        duplicate.highImpact = true;
+      }
+      if (source === "owner_explicit") {
+        duplicate.lastVerifiedAt = iso;
+        duplicate.needsReverify = false;
+      }
+      duplicate.updatedAt = iso;
+      duplicate.lastAccessedAt = iso;
       duplicate.accessCount += 1;
+      duplicate.history.push({
+        at: iso,
+        action: "reinforced",
+        confidenceBefore: currentEff,
+        confidenceAfter: boosted,
+        source,
+        provenance: prov,
+        note: `Reinforced from ${currentEff.toFixed(2)} to ${boosted.toFixed(2)}`,
+      });
       this.persist(now);
       return {
-        fact: {
-          ...duplicate,
-          tags: [...duplicate.tags],
-          supersedesIds: [...duplicate.supersedesIds],
-        },
+        fact: this.withComputedFlags(duplicate, now),
         action: "reinforced",
       };
     }
 
     const iso = now.toISOString();
+    const tags = uniqueStrings(input.tags ?? []);
+    const highImpact =
+      input.highImpact ?? detectHighImpact(category, input.key, input.value, tags);
+
     const created: MemoryFact = {
       id: `mem_${randomUUID()}`,
       subject,
@@ -293,28 +478,41 @@ export class MemoryStore {
       status: "active",
       lockedByCorrection: false,
       halfLifeDays: input.halfLifeDays ?? DEFAULT_HALF_LIFE_DAYS[category],
+      highImpact,
+      lastVerifiedAt: iso,
+      needsReverify: false,
+      provenance: prov,
+      history: [
+        {
+          at: iso,
+          action: "created",
+          confidenceAfter: incomingBaseConf,
+          source,
+          provenance: prov,
+          note: `Created via ${source}`,
+        },
+      ],
       createdAt: iso,
       updatedAt: iso,
       lastAccessedAt: iso,
       accessCount: 0,
-      tags: uniqueStrings(input.tags ?? []),
+      tags,
       supersedesIds: [],
     };
 
     this.facts.set(created.id, created);
     this.persist(now);
     return {
-      fact: { ...created, tags: [...created.tags], supersedesIds: [] },
+      fact: this.withComputedFlags(created, now),
       action: "created",
     };
   }
 
   /**
    * Apply an authoritative user correction:
-   * - Marks matching active facts (by `targetId` or `(subject, normalizedKey)`) as `superseded`
-   *   (even if an earlier user correction existed—the newer user correction wins!).
+   * - Marks matching active facts as `superseded` and appends a `superseded_by_correction` event.
    * - Creates a fresh active fact with `source: "user_correction"`, `confidence: 1.0`,
-   *   and `lockedByCorrection: true`.
+   *   `lockedByCorrection: true`, and full why-trace provenance linking the superseded chain.
    */
   correct(input: CorrectFactInput): CorrectFactResult {
     const now = input.now ?? this.clock();
@@ -352,12 +550,31 @@ export class MemoryStore {
     const newId = `mem_${randomUUID()}`;
     const supersededIds = toSupersede.map((f) => f.id);
     const inheritedTags = toSupersede.flatMap((f) => f.tags);
+    const inheritedHighImpact = toSupersede.some((f) => f.highImpact);
+    const prov = buildProvenance(input.provenance, subject, now, input.newValue);
 
     for (const oldFact of toSupersede) {
+      const oldEff = computeEffectiveConfidence(oldFact, now, this.accessStretchFactor);
       oldFact.status = "superseded";
       oldFact.supersededById = newId;
+      oldFact.needsReverify = false;
       oldFact.updatedAt = iso;
+      oldFact.history.push({
+        at: iso,
+        action: "superseded_by_correction",
+        confidenceBefore: oldEff,
+        confidenceAfter: oldEff,
+        source: "user_correction",
+        provenance: prov,
+        relatedFactIds: [newId],
+        note: `Superseded by user correction -> "${input.newValue.trim()}"`,
+      });
     }
+
+    const tags = uniqueStrings([...inheritedTags, ...(input.tags ?? [])]);
+    const highImpact =
+      input.highImpact ??
+      (inheritedHighImpact || detectHighImpact(category, rawKey, input.newValue, tags));
 
     const replacement: MemoryFact = {
       id: newId,
@@ -372,11 +589,29 @@ export class MemoryStore {
       status: "active",
       lockedByCorrection: true,
       halfLifeDays: DEFAULT_HALF_LIFE_DAYS[category],
+      highImpact,
+      lastVerifiedAt: iso,
+      needsReverify: false,
+      provenance: prov,
+      history: [
+        {
+          at: iso,
+          action: supersededIds.length > 0 ? "corrected_previous" : "created",
+          confidenceAfter: 1.0,
+          source: "user_correction",
+          provenance: prov,
+          ...(supersededIds.length > 0 ? { relatedFactIds: supersededIds } : {}),
+          note:
+            supersededIds.length > 0
+              ? `User corrected [${supersededIds.join(", ")}] to "${input.newValue.trim()}"`
+              : `User set locked fact "${input.newValue.trim()}"`,
+        },
+      ],
       createdAt: iso,
       updatedAt: iso,
       lastAccessedAt: iso,
       accessCount: 0,
-      tags: uniqueStrings([...inheritedTags, ...(input.tags ?? [])]),
+      tags,
       supersedesIds: supersededIds,
     };
 
@@ -384,18 +619,107 @@ export class MemoryStore {
     this.persist(now);
 
     return {
-      fact: {
-        ...replacement,
-        tags: [...replacement.tags],
-        supersedesIds: [...replacement.supersedesIds],
-      },
+      fact: this.withComputedFlags(replacement, now),
       supersededIds,
     };
   }
 
   /**
+   * Return a full human-readable "why-trace" explanation chain for `factId`:
+   * walks backwards through `supersedesIds` and forwards through `supersededById`
+   * to report what was said, when, by whom, how confidence evolved, and any corrections.
+   */
+  explain(factId: string, now?: Date): FactExplanation {
+    const ts = now ?? this.clock();
+    const target = this.facts.get(factId);
+    if (!target) {
+      return {
+        factId,
+        found: false,
+        chain: [],
+        summary: `Fact ${factId} was not found in memory.`,
+      };
+    }
+
+    // Collect connected lineage (ancestors + target + descendants) in chronological order
+    const visited = new Set<string>();
+    const ordered: MemoryFact[] = [];
+
+    const visitAncestors = (f: MemoryFact): void => {
+      if (visited.has(f.id)) return;
+      visited.add(f.id);
+      for (const prevId of f.supersedesIds) {
+        const prev = this.facts.get(prevId);
+        if (prev) visitAncestors(prev);
+      }
+      ordered.push(f);
+    };
+
+    visitAncestors(target);
+
+    // Follow forward `supersededById` links if `factId` was itself replaced later
+    let cursor: MemoryFact | undefined = target;
+    while (cursor?.supersededById) {
+      const next = this.facts.get(cursor.supersededById);
+      if (!next || visited.has(next.id)) break;
+      visited.add(next.id);
+      ordered.push(next);
+      cursor = next;
+    }
+
+    const chain = ordered.map((f) => ({
+      factId: f.id,
+      value: f.value,
+      status: f.status,
+      events: f.history.map((e) => ({
+        ...e,
+        ...(e.provenance ? { provenance: { ...e.provenance } } : {}),
+        ...(e.relatedFactIds ? { relatedFactIds: [...e.relatedFactIds] } : {}),
+      })),
+    }));
+
+    const liveTarget = this.withComputedFlags(target, ts);
+    const currentEff = computeEffectiveConfidence(target, ts, this.accessStretchFactor);
+
+    const lines: string[] = [
+      `Why-Trace for ${liveTarget.id} (${liveTarget.subject} / ${liveTarget.category} / ${liveTarget.key}):`,
+      `Current value: "${liveTarget.value}" [status=${liveTarget.status}, confidence=${currentEff.toFixed(2)}${liveTarget.lockedByCorrection ? ", locked_by_correction" : ""}${liveTarget.needsReverify ? ", NEEDS_REVERIFY" : ""}]`,
+      "Timeline:",
+    ];
+
+    for (const node of ordered) {
+      for (const ev of node.history) {
+        const who = ev.provenance?.speaker ? ` by ${ev.provenance.speaker}` : "";
+        const where = ev.provenance?.conversationId ? ` in ${ev.provenance.conversationId}` : "";
+        const said = ev.provenance?.excerpt ? ` — said: "${ev.provenance.excerpt}"` : "";
+        const confChange =
+          ev.confidenceBefore !== undefined
+            ? ` (confidence ${ev.confidenceBefore.toFixed(2)} -> ${ev.confidenceAfter.toFixed(2)})`
+            : ` (confidence ${ev.confidenceAfter.toFixed(2)})`;
+        lines.push(
+          `- [${ev.at}] ${node.id} ${ev.action}${who}${where}${confChange}${ev.note ? `: ${ev.note}` : ""}${said}`,
+        );
+      }
+    }
+
+    if (liveTarget.needsReverify) {
+      lines.push(
+        `Re-verification notice: high-impact fact last verified at ${liveTarget.lastVerifiedAt} exceeds ${this.reverifyAfterDays}-day threshold.`,
+      );
+    }
+
+    return {
+      factId,
+      found: true,
+      fact: liveTarget,
+      chain,
+      summary: lines.join("\n"),
+    };
+  }
+
+  /**
    * Query facts with bilingual (Arabic + English) normalization, confidence weighting,
-   * source authority boost, and optional access-count touch.
+   * source authority boost, `onlyNeedsReverify` filtering, and optional access-count touch.
    */
   query(q: MemoryQuery = {}): ScoredMemoryFact[] {
     const now = q.now ?? this.clock();
@@ -407,20 +731,23 @@ export class MemoryStore {
 
     const results: ScoredMemoryFact[] = [];
 
-    for (const fact of this.facts.values()) {
-      if (fact.status === "archived" && !q.includeArchived) continue;
-      if (fact.status === "superseded" && !q.includeSuperseded) continue;
-      if (subjectFilter && fact.subject !== subjectFilter) continue;
-      if (q.category && fact.category !== q.category) continue;
+    for (const rawFact of this.facts.values()) {
+      if (rawFact.status === "archived" && !q.includeArchived) continue;
+      if (rawFact.status === "superseded" && !q.includeSuperseded) continue;
+      if (subjectFilter && rawFact.subject !== subjectFilter) continue;
+      if (q.category && rawFact.category !== q.category) continue;
+
+      const needsReverify = computeNeedsReverify(rawFact, now, this.reverifyAfterDays);
+      if (q.onlyNeedsReverify && !needsReverify) continue;
 
       if (tagFilters.length > 0) {
-        const factNormTags = new Set(fact.tags.map((t) => normalizeText(t)));
+        const factNormTags = new Set(rawFact.tags.map((t) => normalizeText(t)));
         const allMatched = tagFilters.every((tf) => factNormTags.has(tf));
         if (!allMatched) continue;
       }
 
       const effectiveConfidence = computeEffectiveConfidence(
-        fact,
+        rawFact,
         now,
         this.accessStretchFactor,
       );
@@ -428,7 +755,7 @@ export class MemoryStore {
 
       let relevanceScore = 1.0;
       if (queryNorm) {
-        const searchableText = `${fact.key.replace(/_/g, " ")} ${fact.value} ${fact.tags.join(" ")}`;
+        const searchableText = `${rawFact.key.replace(/_/g, " ")} ${rawFact.value} ${rawFact.tags.join(" ")}`;
         const searchableNorm = normalizeText(searchableText);
         const factTokens = canonicalTokenSet(searchableText);
 
@@ -437,9 +764,8 @@ export class MemoryStore {
           if (factTokens.has(qt)) {
             matchedTokens++;
           } else {
-            // Substring fallback for morphological prefixes/suffixes
             for (const ft of factTokens) {
-              if ((ft.length >= 3 && qt.length >= 3) && (ft.includes(qt) || qt.includes(ft))) {
+              if (ft.length >= 3 && qt.length >= 3 && (ft.includes(qt) || qt.includes(ft))) {
                 matchedTokens += 0.75;
                 break;
               }
@@ -449,24 +775,20 @@ export class MemoryStore {
 
         const tokenRecall = queryTokens.size > 0 ? matchedTokens / queryTokens.size : 0;
         const substringBonus = searchableNorm.includes(queryNorm) ? 0.35 : 0;
-        const keyExactBonus = fact.normalizedKey === normalizeKey(q.text ?? "") ? 0.4 : 0;
+        const keyExactBonus = rawFact.normalizedKey === normalizeKey(q.text ?? "") ? 0.4 : 0;
 
         relevanceScore = Math.min(1.5, tokenRecall + substringBonus + keyExactBonus);
         if (relevanceScore <= 0) continue;
       }
 
-      const authorityMultiplier = 1 + (SOURCE_AUTHORITY_RANK[fact.source] - 1) * 0.08;
-      const statusPenalty = fact.status === "active" ? 1.0 : 0.25;
+      const authorityMultiplier = 1 + (SOURCE_AUTHORITY_RANK[rawFact.source] - 1) * 0.08;
+      const statusPenalty = rawFact.status === "active" ? 1.0 : 0.25;
       const combinedScore = Number(
         (effectiveConfidence * relevanceScore * authorityMultiplier * statusPenalty).toFixed(6),
       );
 
       results.push({
-        fact: {
-          ...fact,
-          tags: [...fact.tags],
-          supersedesIds: [...fact.supersedesIds],
-        },
+        fact: this.withComputedFlags(rawFact, now),
         effectiveConfidence,
         relevanceScore: Number(relevanceScore.toFixed(6)),
         combinedScore,
@@ -498,9 +820,8 @@ export class MemoryStore {
   }
 
   /**
-   * Apply exponential time decay to all unlocked active facts, archiving any fact
-   * whose decayed confidence drops below `archiveBelowConfidence`.
-   * User corrections (`lockedByCorrection: true`) never decay or archive.
+   * Apply exponential time decay to unlocked active facts, archive stale low-confidence facts,
+   * and flag high-impact facts older than `reverifyAfterDays` with `needsReverify = true`.
    */
   decay(options: DecayOptions = {}): DecayReport {
     const now = options.now ?? this.clock();
@@ -511,32 +832,67 @@ export class MemoryStore {
     let evaluatedCount = 0;
     let decayedCount = 0;
     const archivedIds: string[] = [];
+    const reverifyFlaggedIds: string[] = [];
+    let dirty = false;
 
     for (const fact of this.facts.values()) {
       if (fact.status !== "active") continue;
       evaluatedCount++;
+
+      // Evaluate high-impact re-verification schedule even on locked facts!
+      const shouldReverify = computeNeedsReverify(fact, now, this.reverifyAfterDays);
+      if (shouldReverify && !fact.needsReverify) {
+        reverifyFlaggedIds.push(fact.id);
+        if (shouldPersist) {
+          fact.needsReverify = true;
+          dirty = true;
+        }
+      }
+
       if (fact.lockedByCorrection) continue;
 
+      const prevConf = fact.confidence;
       const nextConf = computeEffectiveConfidence(fact, now, this.accessStretchFactor);
-      if (nextConf < fact.confidence) {
+      const didDecay = nextConf < prevConf;
+      if (didDecay) {
         decayedCount++;
       }
 
       if (shouldPersist) {
         fact.confidence = nextConf;
-        // Advance lastAccessedAt anchor so repeated calls at the same timestamp are idempotent!
         fact.lastAccessedAt = iso;
         fact.updatedAt = iso;
+        if (didDecay) {
+          fact.history.push({
+            at: iso,
+            action: "decayed",
+            confidenceBefore: prevConf,
+            confidenceAfter: nextConf,
+            source: fact.source,
+            note: `Decayed from ${prevConf.toFixed(2)} to ${nextConf.toFixed(2)}`,
+          });
+          dirty = true;
+        }
         if (nextConf < threshold) {
           fact.status = "archived";
+          fact.needsReverify = false;
+          fact.history.push({
+            at: iso,
+            action: "archived",
+            confidenceBefore: nextConf,
+            confidenceAfter: nextConf,
+            source: fact.source,
+            note: `Archived below threshold ${threshold}`,
+          });
           archivedIds.push(fact.id);
+          dirty = true;
         }
       } else if (nextConf < threshold) {
         archivedIds.push(fact.id);
       }
     }
 
-    if (shouldPersist && (decayedCount > 0 || archivedIds.length > 0)) {
+    if (shouldPersist && dirty) {
       this.persist(now);
     }
 
@@ -544,15 +900,13 @@ export class MemoryStore {
       evaluatedCount,
       decayedCount,
       archivedIds,
+      reverifyFlaggedIds,
     };
   }
 
   /**
-   * Consolidate near-duplicate active facts within the same `(subject, category)`:
-   * - Groups facts sharing identical `normalizedValue` or `tokenSimilarity >= similarityThreshold`
-   *   (without negation polarity conflict), OR identical `normalizedKey` with compatible meaning.
-   * - Picks the winner by: `lockedByCorrection` -> `SOURCE_AUTHORITY_RANK` -> `effectiveConfidence` -> newest `updatedAt`.
-   * - Unions tags, sums `accessCount`, reinforces winner confidence, and marks losers `superseded`.
+   * Consolidate near-duplicate active facts within the same `(subject, category)`,
+   * recording `merged_from` and `merged_into` why-trace events.
    */
   merge(options: MergeOptions = {}): MergeReport {
     const now = options.now ?? this.clock();
@@ -605,15 +959,19 @@ export class MemoryStore {
       const winner = cluster[0]!;
       const losers = cluster.slice(1);
 
-      let combinedFailureProb = 1 - computeEffectiveConfidence(winner, now, this.accessStretchFactor);
+      const winnerBefore = computeEffectiveConfidence(winner, now, this.accessStretchFactor);
+      let combinedFailureProb = 1 - winnerBefore;
       for (const loser of losers) {
         const loserConf = computeEffectiveConfidence(loser, now, this.accessStretchFactor);
         combinedFailureProb *= 1 - loserConf * this.reinforcementRate;
       }
 
-      winner.confidence = winner.lockedByCorrection
+      const winnerAfter = winner.lockedByCorrection
         ? 1.0
         : clampConfidence(1 - combinedFailureProb);
+
+      winner.confidence = winnerAfter;
+      winner.highImpact = cluster.some((f) => f.highImpact);
       winner.tags = uniqueStrings(cluster.flatMap((f) => f.tags));
       winner.accessCount = cluster.reduce((sum, f) => sum + f.accessCount, 0);
       winner.supersedesIds = uniqueStrings([
@@ -621,11 +979,31 @@ export class MemoryStore {
         ...losers.map((l) => l.id),
       ]);
       winner.updatedAt = iso;
+      winner.history.push({
+        at: iso,
+        action: "merged_from",
+        confidenceBefore: winnerBefore,
+        confidenceAfter: winnerAfter,
+        source: winner.source,
+        relatedFactIds: losers.map((l) => l.id),
+        note: `Merged near-duplicates [${losers.map((l) => l.id).join(", ")}]`,
+      });
 
       for (const loser of losers) {
+        const loserBefore = computeEffectiveConfidence(loser, now, this.accessStretchFactor);
         loser.status = "superseded";
         loser.supersededById = winner.id;
+        loser.needsReverify = false;
         loser.updatedAt = iso;
+        loser.history.push({
+          at: iso,
+          action: "merged_into",
+          confidenceBefore: loserBefore,
+          confidenceAfter: loserBefore,
+          source: loser.source,
+          relatedFactIds: [winner.id],
+          note: `Consolidated into ${winner.id}`,
+        });
         supersededIds.push(loser.id);
       }
 
@@ -646,14 +1024,22 @@ export class MemoryStore {
 
   /**
    * Learn facts and user corrections from a conversation transcript via a pluggable `MemoryExtractor`.
+   * Accepts `LearnOptions` (or a `Date` for backwards compatibility) to attach why-trace provenance
+   * (`conversationId`, speaker, and <=200-char owner message excerpt).
    */
   async learnFromConversation(
     turns: readonly ConversationTurn[],
     extractor: MemoryExtractor,
-    now?: Date,
+    optionsOrNow?: Date | LearnOptions,
   ): Promise<LearnReport> {
-    const ts = now ?? this.clock();
+    const opts: LearnOptions =
+      optionsOrNow instanceof Date ? { now: optionsOrNow } : optionsOrNow ?? {};
+    const ts = opts.now ?? this.clock();
     const candidates = await extractor.extract(turns);
+
+    const lastOwnerTurn = [...turns].reverse().find((t) => t.role === "owner");
+    const defaultSpeaker = opts.speaker ?? lastOwnerTurn?.speaker ?? "owner";
+    const defaultTimestamp = lastOwnerTurn?.timestamp ?? ts.toISOString();
 
     const createdIds: string[] = [];
     const reinforcedIds: string[] = [];
@@ -661,12 +1047,21 @@ export class MemoryStore {
     let ignoredLockedCount = 0;
 
     for (const c of candidates) {
+      const provenance: ProvenanceInput = {
+        ...(opts.conversationId ? { conversationId: opts.conversationId } : {}),
+        excerpt: clipExcerpt(c.excerpt ?? lastOwnerTurn?.text),
+        timestamp: defaultTimestamp,
+        speaker: defaultSpeaker,
+      };
+
       if (c.kind === "correction") {
         const res = this.correct({
           subject: c.subject,
           category: c.category,
           key: c.key,
           newValue: c.value,
+          highImpact: c.highImpact,
+          provenance,
           tags: c.tags,
           now: ts,
         });
@@ -679,6 +1074,8 @@ export class MemoryStore {
           value: c.value,
           confidence: c.confidence,
           source: "conversation_inferred",
+          highImpact: c.highImpact,
+          provenance,
           tags: c.tags,
           now: ts,
         });
@@ -699,7 +1096,11 @@ export class MemoryStore {
 
   /**
    * Render active owner facts into a clean Markdown digest compatible with Open Instinct's
-   * prompt builder (with a dedicated `## Preferences` section so non-owner tier slicing works).
+   * prompt builder:
+   * - Dedicated `## Preferences` section (so non-owner tier slicing stays safe).
+   * - `## Facts` section for non-preference memories.
+   * - `## Needs Re-verification (Ask Owner Once)` section listing high-impact facts older than
+   *   `reverifyAfterDays` so the assistant can ask the owner once to confirm they still hold.
    */
   renderMarkdownDigest(options: { subject?: string; minConfidence?: number; now?: Date } = {}): string {
     const now = options.now ?? this.clock();
@@ -713,6 +1114,7 @@ export class MemoryStore {
 
     const prefs = scored.filter((s) => s.fact.category === "preference");
     const others = scored.filter((s) => s.fact.category !== "preference");
+    const staleHighImpact = scored.filter((s) => s.fact.needsReverify);
 
     const sections: string[] = ["# Memory"];
     if (prefs.length > 0) {
@@ -725,6 +1127,17 @@ export class MemoryStore {
       sections.push(
         "## Facts\n" +
           others.map((o) => `- [${o.fact.category}] ${o.fact.value}`).join("\n"),
+      );
+    }
+    if (staleHighImpact.length > 0) {
+      sections.push(
+        "## Needs Re-verification (Ask Owner Once)\n" +
+          staleHighImpact
+            .map(
+              (s) =>
+                `- (${s.fact.id}) [${s.fact.key}] ${s.fact.value} — last verified ${s.fact.lastVerifiedAt.slice(0, 10)}`,
+            )
+            .join("\n"),
       );
     }
     return sections.join("\n\n") + "\n";

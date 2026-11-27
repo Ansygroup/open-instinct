@@ -2,7 +2,29 @@
 
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
-import type { MemoryPersistenceBackend, MemorySnapshot } from "./types.js";
+import type { MemoryFact, MemoryPersistenceBackend, MemorySnapshot } from "./types.js";
+
+function hydrateFact(f: MemoryFact): MemoryFact {
+  const fallbackTs = f.createdAt || new Date(0).toISOString();
+  return {
+    ...f,
+    highImpact: Boolean(f.highImpact),
+    lastVerifiedAt: typeof f.lastVerifiedAt === "string" ? f.lastVerifiedAt : fallbackTs,
+    needsReverify: Boolean(f.needsReverify),
+    provenance: f.provenance
+      ? { ...f.provenance }
+      : { timestamp: fallbackTs, speaker: "owner" },
+    history: Array.isArray(f.history)
+      ? f.history.map((h) => ({
+          ...h,
+          ...(h.provenance ? { provenance: { ...h.provenance } } : {}),
+          ...(h.relatedFactIds ? { relatedFactIds: [...h.relatedFactIds] } : {}),
+        }))
+      : [],
+    tags: Array.isArray(f.tags) ? [...f.tags] : [],
+    supersedesIds: Array.isArray(f.supersedesIds) ? [...f.supersedesIds] : [],
+  };
+}
 
 /**
  * Atomic JSON-file persistence backend for MemoryStore.
@@ -30,11 +52,7 @@ export class JsonFileMemoryBackend implements MemoryPersistenceBackend {
     return {
       version: 1,
       savedAt: typeof parsed.savedAt === "string" ? parsed.savedAt : new Date(0).toISOString(),
-      facts: parsed.facts.map((f) => ({
-        ...f,
-        tags: Array.isArray(f.tags) ? [...f.tags] : [],
-        supersedesIds: Array.isArray(f.supersedesIds) ? [...f.supersedesIds] : [],
-      })),
+      facts: parsed.facts.map((f) => hydrateFact(f)),
     };
   }
 

@@ -24,9 +24,13 @@ export {
 } from "./persistence.js";
 
 export {
+  clipExcerpt,
   computeEffectiveConfidence,
+  computeNeedsReverify,
   DEFAULT_HALF_LIFE_DAYS,
   DEFAULT_SOURCE_CONFIDENCE,
+  detectHighImpact,
+  MAX_EXCERPT_CHARS,
   MemoryStore,
   SOURCE_AUTHORITY_RANK,
   type MemoryStoreOptions,
@@ -41,6 +45,11 @@ export type {
   DecayOptions,
   DecayReport,
   ExtractedCandidate,
+  FactExplanation,
+  FactHistoryAction,
+  FactHistoryEvent,
+  FactProvenance,
+  LearnOptions,
   LearnReport,
   MemoryCategory,
   MemoryExtractor,
@@ -52,5 +61,6 @@ export type {
   MemoryStatus,
   MergeOptions,
   MergeReport,
+  ProvenanceInput,
   ScoredMemoryFact,
 } from "./types.js";
