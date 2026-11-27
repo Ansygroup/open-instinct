@@ -1,14 +1,133 @@
 // Copyright (c) the project owner
+import { lookup as dnsLookup } from "node:dns/promises";
+import { isIP } from "node:net";
+import { request as httpsRequest, type RequestOptions as HttpsRequestOptions } from "node:https";
+import { Readable } from "node:stream";
 import type { ModelPort, ModelTurnRequest, ModelTurnResponse } from "@open-instinct/agent-orchestra";
 import type { SttPort, TtsPort, TelephonyPort } from "@open-instinct/voice-telephony";
 
 type Env = Readonly<Record<string, string | undefined>>;
 const MAX_RESPONSE = 4 * 1024 * 1024;
+
+/** Injectable resolver/transport seam. Production pins the checked DNS address in the TLS connection. */
+export interface AdapterEgressPort {
+  resolve(hostname: string): Promise<readonly string[]>;
+  request(url: URL, init: RequestInit, pinnedAddress?: string): Promise<Response>;
+}
+
+function requestPinnedHttps(url: URL, init: RequestInit, address: string): Promise<Response> {
+  if (url.protocol !== "https:") return Promise.reject(new Error("Pinned adapter transport requires HTTPS"));
+  if (init.body !== undefined && init.body !== null && typeof init.body !== "string") {
+    return Promise.reject(new TypeError("Pinned adapter transport accepts string request bodies only"));
+  }
+  const hostname = url.hostname.replace(/^\[|\]$/g, "");
+  const lookup: NonNullable<HttpsRequestOptions["lookup"]> = (_host, options, callback) => {
+    const family = isIP(address);
+    if (!family) { callback(new Error("Invalid pinned egress address"), "", 0); return; }
+    if (options.all) callback(null, [{ address, family }]);
+    else callback(null, address, family);
+  };
+  return new Promise((resolve, reject) => {
+    const options: HttpsRequestOptions = {
+      method: init.method ?? "GET",
+      headers: Object.fromEntries(new Headers(init.headers).entries()),
+      signal: init.signal ?? undefined,
+      lookup,
+      ...(isIP(hostname) ? {} : { servername: hostname }),
+    };
+    const request = httpsRequest(url, options, response => {
+      try {
+        const headers = new Headers();
+        for (const [name, value] of Object.entries(response.headers)) {
+          if (typeof value === "string") headers.set(name, value);
+          else if (Array.isArray(value)) for (const item of value) headers.append(name, item);
+        }
+        const status = response.statusCode ?? 502;
+        const body = status === 204 || status === 304 ? null : Readable.toWeb(response) as ReadableStream<Uint8Array>;
+        resolve(new Response(body, { status, statusText: response.statusMessage, headers }));
+      } catch (error) { response.destroy(); reject(error); }
+    });
+    request.once("error", reject);
+    request.end(typeof init.body === "string" ? init.body : undefined);
+  });
+}
+
+const defaultEgressPort: AdapterEgressPort = {
+  async resolve(hostname) {
+    return (await dnsLookup(hostname, { all: true, verbatim: true })).map(record => record.address);
+  },
+  request(url, init, pinnedAddress) {
+    if (url.protocol === "http:" && url.hostname === "127.0.0.1") return fetch(url, init);
+    if (!pinnedAddress) return Promise.reject(new Error("No pinned public address for adapter request"));
+    return requestPinnedHttps(url, init, pinnedAddress);
+  },
+};
+
+function isPublicAddress(address: string): boolean {
+  const family = isIP(address);
+  if (family === 4) {
+    const [a, b, c] = address.split(".").map(Number);
+    return !(a === 0 || a === 10 || a === 127 || a! >= 224 ||
+      (a === 100 && b! >= 64 && b! <= 127) || (a === 169 && b === 254) ||
+      (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 0) ||
+      (a === 192 && b === 2) || (a === 192 && b === 88 && c === 99) ||
+      (a === 192 && b === 168) || (a === 198 && (b === 18 || b === 19 || b === 51)) ||
+      (a === 203 && b === 0 && c === 113));
+  }
+  if (family === 6) {
+    const segments = address.toLowerCase().split(":").filter(Boolean);
+    const first = Number.parseInt(segments[0] ?? "0", 16);
+    const second = Number.parseInt(segments[1] ?? "0", 16);
+    return first >= 0x2000 && first <= 0x3fff &&
+      !(first === 0x2001 && (second <= 0x01ff || second === 0x0db8)) &&
+      first !== 0x2002 && !(first === 0x3fff && second <= 0x000f);
+  }
+  return false;
+}
+
+async function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
+  let onAbort = () => {};
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    if (signal.aborted) onAbort();
+  });
+  try { return await Promise.race([promise, aborted]); }
+  finally { signal.removeEventListener("abort", onAbort); }
+}
+async function pinnedAddress(endpoint: URL, egress: AdapterEgressPort, signal: AbortSignal): Promise<string | undefined> {
+  if (endpoint.protocol === "http:" && endpoint.hostname === "127.0.0.1") return undefined;
+  const hostname = endpoint.hostname.replace(/^\[|\]$/g, "");
+  const addresses = isIP(hostname) ? Promise.resolve([hostname]) : egress.resolve(hostname);
+  const resolved = await abortable(addresses, signal);
+  if (!resolved.length || resolved.some(address => !isPublicAddress(address))) {
+    throw new Error("Adapter DNS resolved outside the public egress policy");
+  }
+  return resolved[0]!;
+}
+
 function number(env: Env, name: string, fallback: number, max: number, integer = false) {
   const raw = env[name];
   const n = raw === undefined ? fallback : Number(raw);
   if (raw?.trim() === "" || !Number.isFinite(n) || n < 0 || n > max || (integer && !Number.isInteger(n))) throw new Error(`Invalid ${name}`);
   return n;
+}
+function assertEgressAllowlisted(env: Env, endpoint: URL) {
+  const raw = env.OI_EGRESS_ALLOWLIST;
+  if (!raw) throw new Error("Missing OI_EGRESS_ALLOWLIST for remote adapter origin");
+  const entries = raw.split(",").map(item => item.trim());
+  if (!entries.length || entries.some(item => !item)) throw new Error("Invalid OI_EGRESS_ALLOWLIST");
+  const origins = new Set<string>();
+  for (const item of entries) {
+    let url: URL;
+    try { url = new URL(item); } catch { throw new Error("Invalid OI_EGRESS_ALLOWLIST"); }
+    if (url.protocol !== "https:" || url.origin !== item || url.username || url.password || url.search || url.hash) {
+      throw new Error("Invalid OI_EGRESS_ALLOWLIST: entries must be exact HTTPS origins");
+    }
+    origins.add(url.origin);
+  }
+  if (!origins.has(endpoint.origin)) throw new Error("Remote adapter origin is not in OI_EGRESS_ALLOWLIST");
 }
 function configured(env: Env, base: string) {
   if (env[`${base}_ENABLED`] !== "1") return;
@@ -24,6 +143,7 @@ function configured(env: Env, base: string) {
         raw !== approved.origin || approved.origin !== endpoint.origin) {
       throw new Error(`Invalid ${name}: set the exact HTTPS origin independently of ${base}_URL`);
     }
+    assertEgressAllowlisted(env, endpoint);
   }
   const token = env[`${base}_TOKEN`];
   if (!token || /\s/.test(token)) throw new Error(`Missing or invalid ${base}_TOKEN`);
@@ -36,15 +156,16 @@ class HttpStatus extends Error {
   constructor(readonly status: number) { super(`Adapter HTTP ${status}`); }
   get retryable() { return this.status === 429 || [502, 503, 504].includes(this.status); }
 }
-async function request(cfg: HttpConfig, body: unknown, accept: string, signal?: AbortSignal, retries = 0) {
+async function request(cfg: HttpConfig, body: unknown, accept: string, signal: AbortSignal | undefined, retries = 0, egress: AdapterEgressPort = defaultEgressPort) {
   const timeout = AbortSignal.timeout(cfg.timeoutMs);
   const active = signal ? AbortSignal.any([signal, timeout]) : timeout;
   for (let attempt = 0; ; attempt++) {
     active.throwIfAborted();
+    const address = await pinnedAddress(cfg.endpoint, egress, active);
     let response: Response;
     try {
-      response = await fetch(cfg.endpoint, { method: "POST", headers: { authorization: `Bearer ${cfg.token}`, accept, "content-type": "application/json" },
-        body: JSON.stringify(body), redirect: "error", signal: active });
+      response = await egress.request(cfg.endpoint, { method: "POST", headers: { authorization: `Bearer ${cfg.token}`, accept, "content-type": "application/json" },
+        body: JSON.stringify(body), redirect: "error", signal: active }, address);
     } catch {
       active.throwIfAborted();
       throw new Error("Adapter request did not receive a response; not retried because billing is unknown");
@@ -101,7 +222,7 @@ export async function parseChatStream(response: Response, rates: { inputPerMilli
   throw new Error("Chat stream ended without completion");
 }
 
-export function modelFromEnv(env: Env = process.env): ModelPort | undefined {
+export function modelFromEnv(env: Env = process.env, egress: AdapterEgressPort = defaultEgressPort): ModelPort | undefined {
   const cfg = configured(env, "OI_MODEL");
   if (!cfg) return;
   const model = env.OI_MODEL_ID;
@@ -114,7 +235,7 @@ export function modelFromEnv(env: Env = process.env): ModelPort | undefined {
     if (req.toolObservations.length || Object.keys(req.scratchpadSnapshot).length) {
       messages.push({ role: "user", content: JSON.stringify({ untrustedToolObservations: req.toolObservations, untrustedScratchpad: req.scratchpadSnapshot }) });
     }
-    return parseChatStream(await request(cfg, { model, messages, stream: true, stream_options: { include_usage: true } }, "text/event-stream", req.signal, retries), rates);
+    return parseChatStream(await request(cfg, { model, messages, stream: true, stream_options: { include_usage: true } }, "text/event-stream", req.signal, retries, egress), rates);
   } };
 }
 
@@ -123,19 +244,19 @@ async function readJson(response: Response) {
   for await (const chunk of chunks(response)) parts.push(chunk);
   return JSON.parse(parts.join(""));
 }
-export function sttFromEnv(env: Env = process.env): SttPort | undefined {
+export function sttFromEnv(env: Env = process.env, egress: AdapterEgressPort = defaultEgressPort): SttPort | undefined {
   const cfg = configured(env, "OI_STT"); if (!cfg) return;
   return { async transcribeUtterance(frames, opts) {
     const start = performance.now();
-    const result = await readJson(await request(cfg, { frames: frames.map(f => ({ seq: f.seq, durationMs: f.durationMs, pcmBytes: Buffer.from(f.pcmBytes).toString("base64") })), locale: opts?.localeHint }, "application/json", opts?.signal));
+    const result = await readJson(await request(cfg, { frames: frames.map(f => ({ seq: f.seq, durationMs: f.durationMs, pcmBytes: Buffer.from(f.pcmBytes).toString("base64") })), locale: opts?.localeHint }, "application/json", opts?.signal, 0, egress));
     if (typeof result.text !== "string" || !Number.isFinite(result.confidence) || result.confidence < 0 || result.confidence > 1) throw new Error("Invalid STT response");
     return { text: result.text, confidence: result.confidence, locale: opts?.localeHint ?? "en", isFinal: true, latencyMs: performance.now() - start };
   } };
 }
-export function ttsFromEnv(env: Env = process.env): TtsPort | undefined {
+export function ttsFromEnv(env: Env = process.env, egress: AdapterEgressPort = defaultEgressPort): TtsPort | undefined {
   const cfg = configured(env, "OI_TTS"); if (!cfg) return;
   return { async *synthesizeStream(text, opts) {
-    const result = await readJson(await request(cfg, { text, locale: opts.locale, voiceId: opts.voiceId }, "application/json", opts.signal));
+    const result = await readJson(await request(cfg, { text, locale: opts.locale, voiceId: opts.voiceId }, "application/json", opts.signal, 0, egress));
     if (!Array.isArray(result.chunks)) throw new Error("Invalid TTS response");
     for (const [chunkIndex, f] of result.chunks.entries()) {
       opts.signal?.throwIfAborted();

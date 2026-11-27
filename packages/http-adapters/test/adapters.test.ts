@@ -1,7 +1,7 @@
 import { createServer, type RequestListener, type Server } from "node:http";
 import { once } from "node:events";
-import { afterEach, expect, it } from "vitest";
-import { AdapterRegistry, modelFromEnv, sttFromEnv, ttsFromEnv } from "../src/index.js";
+import { afterEach, expect, it, vi } from "vitest";
+import { AdapterRegistry, modelFromEnv, sttFromEnv, ttsFromEnv, type AdapterEgressPort } from "../src/index.js";
 const servers: Server[] = [];
 afterEach(async () => {
   for (const server of servers.splice(0)) {
@@ -60,12 +60,39 @@ it("checks ordered health and stops after one fallback", async () => {
   expect(checked).toEqual(["first", "alt"]);
 });
 
-it("requires a separate exact HTTPS origin approval and keeps approval checks offline", () => {
+it("requires an exact HTTPS approval and an independent egress allowlist without network access", () => {
   const endpoint = "https://api.example.invalid/v1/chat/completions";
   const secureEnv = env(endpoint);
+  const approved = { ...secureEnv, OI_MODEL_APPROVED_ORIGIN: "https://api.example.invalid" };
   expect(() => modelFromEnv(secureEnv)).toThrow(/APPROVED_ORIGIN/);
   expect(() => modelFromEnv({ ...secureEnv, OI_MODEL_APPROVED_ORIGIN: "https://other.example.invalid" })).toThrow(/APPROVED_ORIGIN/);
   expect(() => modelFromEnv({ ...secureEnv, OI_MODEL_APPROVED_ORIGIN: "https://api.example.invalid/" })).toThrow(/APPROVED_ORIGIN/);
   expect(() => modelFromEnv({ ...secureEnv, OI_MODEL_APPROVED_ORIGIN: "http://api.example.invalid" })).toThrow(/APPROVED_ORIGIN/);
-  expect(modelFromEnv({ ...secureEnv, OI_MODEL_APPROVED_ORIGIN: "https://api.example.invalid" })).toBeDefined();
+  expect(() => modelFromEnv(approved)).toThrow(/EGRESS_ALLOWLIST/);
+  expect(() => modelFromEnv({ ...approved, OI_EGRESS_ALLOWLIST: "https://other.example.invalid" })).toThrow(/EGRESS_ALLOWLIST/);
+  expect(modelFromEnv({ ...approved, OI_EGRESS_ALLOWLIST: "https://api.example.invalid" })).toBeDefined();
+});
+
+it("rejects private DNS answers and pins the checked public address with faked egress", async () => {
+  const endpoint = "https://api.example.invalid/v1/chat/completions";
+  const secureEnv = { ...env(endpoint), OI_MODEL_APPROVED_ORIGIN: "https://api.example.invalid", OI_EGRESS_ALLOWLIST: "https://api.example.invalid" };
+  let transportCalls = 0;
+  const rebound: AdapterEgressPort = {
+    resolve: async () => ["8.8.8.8", "127.0.0.1"],
+    request: async () => { transportCalls++; return new Response("unexpected"); },
+  };
+  await expect(modelFromEnv(secureEnv, rebound)!.generate(turn)).rejects.toThrow(/public egress/);
+  expect(transportCalls).toBe(0);
+
+  let resolvedHost = "";
+  let pinnedAddress: string | undefined;
+  const responseBody = 'data: {"choices":[{"delta":{"content":"fixture"}}]}\n\ndata: {"usage":{"prompt_tokens":1,"completion_tokens":2}}\n\ndata: [DONE]\n\n';
+  const publicEgress: AdapterEgressPort = {
+    resolve: async hostname => { resolvedHost = hostname; return ["8.8.8.8"]; },
+    request: async (_url, _init, address) => { pinnedAddress = address; return new Response(responseBody, { headers: { "content-type": "text/event-stream" } }); },
+  };
+  const result = await modelFromEnv(secureEnv, publicEgress)!.generate(turn);
+  expect(result.text).toBe("fixture");
+  expect(resolvedHost).toBe("api.example.invalid");
+  expect(pinnedAddress).toBe("8.8.8.8");
 });
