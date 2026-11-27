@@ -1,0 +1,61 @@
+import { createServer, type RequestListener, type Server } from "node:http";
+import { once } from "node:events";
+import { afterEach, expect, it } from "vitest";
+import { AdapterRegistry, modelFromEnv, sttFromEnv, ttsFromEnv } from "../src/index.js";
+const servers: Server[] = [];
+afterEach(async () => {
+  for (const server of servers.splice(0)) {
+    await new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); });
+  }
+});
+async function loopback(handler: RequestListener) {
+  const server = createServer(handler).listen(0, "127.0.0.1");
+  servers.push(server); await once(server, "listening");
+  const addr = server.address(); if (!addr || typeof addr === "string") throw new Error("missing loopback address");
+  return `http://127.0.0.1:${addr.port}`;
+}
+const turn = { runId: "fixture", agentId: "fixture", input: "fixture", systemPrompt: "fixture", scratchpadSnapshot: {}, toolObservations: [], signal: new AbortController().signal };
+const env = (url: string) => ({ OI_MODEL_ENABLED: "1", OI_MODEL_URL: url, OI_MODEL_TOKEN: "PLACEHOLDER", OI_MODEL_ID: "fixture", OI_MODEL_INPUT_USD_PER_M: "2", OI_MODEL_OUTPUT_USD_PER_M: "4" });
+
+it("opts in explicitly and never calls a disabled adapter", () => {
+  expect(modelFromEnv({})).toBeUndefined();
+  expect(sttFromEnv({})).toBeUndefined();
+  expect(ttsFromEnv({})).toBeUndefined();
+  expect(() => modelFromEnv({ OI_MODEL_ENABLED: "1" })).toThrow();
+});
+it("streams a split fixture response, retries one 503 and accounts for usage", async () => {
+  let calls = 0;
+  let authorization: string | undefined;
+  const url = await loopback((req, res) => {
+    req.resume(); authorization = req.headers.authorization;
+    if (++calls === 1) { res.writeHead(503).end(); return; }
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.write('data: {"choices":[{"delta":{"content":"hé');
+    setImmediate(() => res.end('llo"}}]}\r\n\r\ndata: {"usage":{"prompt_tokens":100,"completion_tokens":50}}\n\ndata: [DONE]\n\n'));
+  });
+  const model = modelFromEnv({ ...env(url), OI_MODEL_RETRIES: "1" })!;
+  expect(await model.generate(turn)).toEqual({ text: "héllo", tokensUsed: 150, costUsd: 0.0004 });
+  expect(authorization).toBe("Bearer PLACEHOLDER"); expect(calls).toBe(2);
+});
+it("times out a stalled body and does not retry an interrupted stream", async () => {
+  let calls = 0;
+  const url = await loopback((req, res) => { req.resume(); calls++; res.writeHead(200, { "content-type": "text/event-stream" }); res.write("data: "); });
+  await expect(modelFromEnv({ ...env(url), OI_MODEL_TIMEOUT_MS: "500", OI_MODEL_RETRIES: "2" })!.generate(turn)).rejects.toThrow();
+  expect(calls).toBe(1);
+});
+it("transcribes and synthesizes only through a loopback speech fixture", async () => {
+  const url = await loopback((req, res) => {
+    req.resume(); res.end(JSON.stringify(req.url === "/stt" ? { text: "fixture", confidence: 1 } :
+      { chunks: [{ audioBase64: "AQ==", durationMs: 10, spokenTextSlice: "fixture" }] }));
+  });
+  const stt = sttFromEnv({ OI_STT_ENABLED: "1", OI_STT_URL: `${url}/stt`, OI_STT_TOKEN: "PLACEHOLDER" })!;
+  const tts = ttsFromEnv({ OI_TTS_ENABLED: "1", OI_TTS_URL: `${url}/tts`, OI_TTS_TOKEN: "PLACEHOLDER" })!;
+  expect((await stt.transcribeUtterance([{ seq: 0, durationMs: 10, pcmBytes: Uint8Array.of(1) }])).text).toBe("fixture");
+  for await (const chunk of tts.synthesizeStream("fixture", { locale: "en" })) expect([...chunk.pcmBytes]).toEqual([1]);
+});
+it("checks ordered health and stops after one fallback", async () => {
+  const checked: string[] = [];
+  const registry = new AdapterRegistry(["first", "alt", "never"].map((id, index) => ({ id, adapter: id, healthy: async () => { checked.push(id); return index !== 0; } })));
+  expect(await registry.run(async () => { throw new Error("fixture"); }, turn.signal)).toEqual({ ok: false, attempts: [{ adapterId: "first", reason: "unhealthy" }, { adapterId: "alt", reason: "failed" }] });
+  expect(checked).toEqual(["first", "alt"]);
+});

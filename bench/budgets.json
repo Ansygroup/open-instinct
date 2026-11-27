@@ -60,6 +60,10 @@
     "outcomeLedger.journal.replay": {
       "maxMeanMs": 3,
       "maxP95Ms": 8
+    },
+    "httpAdapters.parseSse.24_deltas": {
+      "maxMeanMs": 1,
+      "maxP95Ms": 3
     }
   }
 }

@@ -31,6 +31,7 @@ export const LAYER_GROUPS = Object.freeze({
   kernel: ["core"],
   channels: ["inkbox", "whatsapp", "atomicmail"],
   adapters: [
+    "http-adapters",
     "inkbox",
     "whatsapp",
     "atomicmail",

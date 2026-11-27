@@ -35,6 +35,8 @@ import { SkillLab } from "../packages/skill-lab/dist/index.js";
 import { createCatalog, MockCatalogTransport, PLACEHOLDER_BEARER } from "../packages/api-mcp/dist/index.js";
 import { renderConsole } from "../packages/web-console/dist/index.js";
 
+import { parseChatStream } from "../packages/http-adapters/dist/index.js";
+
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_BUDGET_PATH = path.join(REPO_ROOT, "bench", "budgets.json");
 
@@ -240,6 +242,10 @@ export async function runCoreBenchSuite() {
   const agents = Array.from({ length: 20 }, (_, i) => ({ id: `worker-${i}`, state: "waiting", parentId: "lead" }));
   const view = { chat: [], agents, timeline: [], memory: [], approvals: [], permissions: [] };
   bench.add("webConsole.render.20_agents", () => renderConsole(view));
+
+  const packet = 'data: {"choices":[{"delta":{"content":"draft"}}]}\n\n';
+  const sse = packet.repeat(24) + 'data: {"usage":{"prompt_tokens":10,"completion_tokens":24}}\n\ndata: [DONE]\n\n';
+  bench.add("httpAdapters.parseSse.24_deltas", () => parseChatStream(new Response(sse, { headers: { "content-type": "text/event-stream" } }), { inputPerMillion: 1, outputPerMillion: 2 }));
 
   const journalDir = fs.mkdtempSync(path.join(tmpdir(), "oi-bench-"));
   try {

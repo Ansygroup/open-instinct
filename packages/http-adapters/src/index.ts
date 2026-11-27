@@ -1,0 +1,163 @@
+// Copyright (c) the project owner
+import type { ModelPort, ModelTurnRequest, ModelTurnResponse } from "@open-instinct/agent-orchestra";
+import type { SttPort, TtsPort, TelephonyPort } from "@open-instinct/voice-telephony";
+
+type Env = Readonly<Record<string, string | undefined>>;
+const MAX_RESPONSE = 4 * 1024 * 1024;
+function number(env: Env, name: string, fallback: number, max: number, integer = false) {
+  const raw = env[name];
+  const n = raw === undefined ? fallback : Number(raw);
+  if (raw?.trim() === "" || !Number.isFinite(n) || n < 0 || n > max || (integer && !Number.isInteger(n))) throw new Error(`Invalid ${name}`);
+  return n;
+}
+function configured(env: Env, base: string) {
+  if (env[`${base}_ENABLED`] !== "1") return;
+  const endpoint = new URL(env[`${base}_URL`] ?? "");
+  const loopback = endpoint.protocol === "http:" && endpoint.hostname === "127.0.0.1";
+  if ((!loopback && endpoint.protocol !== "https:") || endpoint.username || endpoint.password || endpoint.hash) throw new Error(`Invalid ${base}_URL`);
+  const token = env[`${base}_TOKEN`];
+  if (!token || /\s/.test(token)) throw new Error(`Missing or invalid ${base}_TOKEN`);
+  const timeoutMs = number(env, `${base}_TIMEOUT_MS`, 15_000, 120_000, true);
+  if (!timeoutMs) throw new Error(`Invalid ${base}_TIMEOUT_MS`);
+  return { endpoint, token, timeoutMs };
+}
+type HttpConfig = NonNullable<ReturnType<typeof configured>>;
+class HttpStatus extends Error {
+  constructor(readonly status: number) { super(`Adapter HTTP ${status}`); }
+  get retryable() { return this.status === 429 || [502, 503, 504].includes(this.status); }
+}
+async function request(cfg: HttpConfig, body: unknown, accept: string, signal?: AbortSignal, retries = 0) {
+  const timeout = AbortSignal.timeout(cfg.timeoutMs);
+  const active = signal ? AbortSignal.any([signal, timeout]) : timeout;
+  for (let attempt = 0; ; attempt++) {
+    active.throwIfAborted();
+    let response: Response;
+    try {
+      response = await fetch(cfg.endpoint, { method: "POST", headers: { authorization: `Bearer ${cfg.token}`, accept, "content-type": "application/json" },
+        body: JSON.stringify(body), redirect: "error", signal: active });
+    } catch {
+      active.throwIfAborted();
+      throw new Error("Adapter request did not receive a response; not retried because billing is unknown");
+    }
+    if (response.ok) return response;
+    await response.body?.cancel();
+    const failure = new HttpStatus(response.status);
+    if (attempt >= retries || !failure.retryable) throw failure;
+  }
+}
+async function* chunks(response: Response): AsyncGenerator<string> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error("Response has no body");
+  const decoder = new TextDecoder();
+  let size = 0;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_RESPONSE) throw new Error("Adapter response exceeded byte budget");
+      yield decoder.decode(value, { stream: true });
+    }
+    yield decoder.decode();
+  } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
+}
+export async function parseChatStream(response: Response, rates: { inputPerMillion: number; outputPerMillion: number }): Promise<ModelTurnResponse> {
+  if (!response.headers.get("content-type")?.includes("text/event-stream")) { await response.body?.cancel(); throw new Error("Expected chat event stream"); }
+  const output: string[] = [];
+  let buffer = "", data: string[] = [];
+  let usage: { prompt_tokens: number; completion_tokens: number } | undefined;
+  for await (const chunk of chunks(response)) {
+    buffer += chunk;
+    let end: number;
+    while ((end = buffer.indexOf("\n")) !== -1) {
+      const line = buffer.slice(0, end).replace(/\r$/, "");
+      buffer = buffer.slice(end + 1);
+      if (line.startsWith("data:")) { data.push(line.slice(5).replace(/^ /, "")); continue; }
+      if (line || !data.length) continue;
+      const event = data.join("\n"); data = [];
+      if (event === "[DONE]") {
+        if (!usage) throw new Error("Chat stream did not report billable usage");
+        return { text: output.join(""), tokensUsed: usage.prompt_tokens + usage.completion_tokens,
+          costUsd: (usage.prompt_tokens * rates.inputPerMillion + usage.completion_tokens * rates.outputPerMillion) / 1e6 };
+      }
+      const packet = JSON.parse(event);
+      if (packet.error) throw new Error("Model stream returned an error");
+      if (packet.usage && Number.isSafeInteger(packet.usage.prompt_tokens) && packet.usage.prompt_tokens >= 0 &&
+          Number.isSafeInteger(packet.usage.completion_tokens) && packet.usage.completion_tokens >= 0) usage = packet.usage;
+      const delta = packet.choices?.[0]?.delta?.content;
+      if (typeof delta === "string") output.push(delta);
+    }
+  }
+  throw new Error("Chat stream ended without completion");
+}
+
+export function modelFromEnv(env: Env = process.env): ModelPort | undefined {
+  const cfg = configured(env, "OI_MODEL");
+  if (!cfg) return;
+  const model = env.OI_MODEL_ID;
+  if (!model) throw new Error("Missing OI_MODEL_ID");
+  if (env.OI_MODEL_INPUT_USD_PER_M === undefined || env.OI_MODEL_OUTPUT_USD_PER_M === undefined) throw new Error("Set both OI_MODEL token rates (explicit zero is allowed)");
+  const rates = { inputPerMillion: number(env, "OI_MODEL_INPUT_USD_PER_M", 0, 1e6), outputPerMillion: number(env, "OI_MODEL_OUTPUT_USD_PER_M", 0, 1e6) };
+  const retries = number(env, "OI_MODEL_RETRIES", 0, 3, true);
+  return { async generate(req: ModelTurnRequest) {
+    const messages = [{ role: "system", content: req.systemPrompt }, { role: "user", content: req.input }];
+    if (req.toolObservations.length || Object.keys(req.scratchpadSnapshot).length) {
+      messages.push({ role: "user", content: JSON.stringify({ untrustedToolObservations: req.toolObservations, untrustedScratchpad: req.scratchpadSnapshot }) });
+    }
+    return parseChatStream(await request(cfg, { model, messages, stream: true, stream_options: { include_usage: true } }, "text/event-stream", req.signal, retries), rates);
+  } };
+}
+
+async function readJson(response: Response) {
+  const parts: string[] = [];
+  for await (const chunk of chunks(response)) parts.push(chunk);
+  return JSON.parse(parts.join(""));
+}
+export function sttFromEnv(env: Env = process.env): SttPort | undefined {
+  const cfg = configured(env, "OI_STT"); if (!cfg) return;
+  return { async transcribeUtterance(frames, opts) {
+    const start = performance.now();
+    const result = await readJson(await request(cfg, { frames: frames.map(f => ({ seq: f.seq, durationMs: f.durationMs, pcmBytes: Buffer.from(f.pcmBytes).toString("base64") })), locale: opts?.localeHint }, "application/json", opts?.signal));
+    if (typeof result.text !== "string" || !Number.isFinite(result.confidence) || result.confidence < 0 || result.confidence > 1) throw new Error("Invalid STT response");
+    return { text: result.text, confidence: result.confidence, locale: opts?.localeHint ?? "en", isFinal: true, latencyMs: performance.now() - start };
+  } };
+}
+export function ttsFromEnv(env: Env = process.env): TtsPort | undefined {
+  const cfg = configured(env, "OI_TTS"); if (!cfg) return;
+  return { async *synthesizeStream(text, opts) {
+    const result = await readJson(await request(cfg, { text, locale: opts.locale, voiceId: opts.voiceId }, "application/json", opts.signal));
+    if (!Array.isArray(result.chunks)) throw new Error("Invalid TTS response");
+    for (const [chunkIndex, f] of result.chunks.entries()) {
+      opts.signal?.throwIfAborted();
+      if (typeof f.audioBase64 !== "string" || !Number.isFinite(f.durationMs) || f.durationMs < 0 || typeof f.spokenTextSlice !== "string") throw new Error("Invalid TTS chunk");
+      yield { chunkIndex, durationMs: f.durationMs, pcmBytes: Buffer.from(f.audioBase64, "base64"), spokenTextSlice: f.spokenTextSlice };
+    }
+  } };
+}
+
+export interface TelephonySigningPlaceholder { sign(canonicalRequest: string, signal: AbortSignal): Promise<string> }
+export interface TelephonyProviderShape { readonly providerId: string; readonly signingKeyEnv: "OI_TELEPHONY_SIGNING_KEY"; readonly signer: TelephonySigningPlaceholder; readonly port: TelephonyPort }
+/** Interface only. No provider I/O, registration or signing implementation. */
+
+export class AdapterRegistry<T> {
+  constructor(private readonly ordered: readonly { id: string; adapter: T; healthy: (signal: AbortSignal) => Promise<boolean> }[]) {}
+  async run<R>(invoke: (adapter: T, signal: AbortSignal) => Promise<R>, signal: AbortSignal): Promise<
+    { ok: true; value: R; adapterId: string } | { ok: false; attempts: readonly { adapterId: string; reason: "unhealthy" | "failed" }[] }
+  > {
+    const attempts: { adapterId: string; reason: "unhealthy" | "failed" }[] = [];
+    for (const entry of this.ordered.slice(0, 2)) {
+      signal.throwIfAborted();
+      try {
+        if (!(await entry.healthy(signal))) { attempts.push({ adapterId: entry.id, reason: "unhealthy" }); continue; }
+        signal.throwIfAborted();
+        const value = await invoke(entry.adapter, signal);
+        signal.throwIfAborted();
+        return { ok: true, value, adapterId: entry.id };
+      } catch {
+        signal.throwIfAborted();
+        attempts.push({ adapterId: entry.id, reason: "failed" });
+      }
+    }
+    return { ok: false, attempts };
+  }
+}

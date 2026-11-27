@@ -1,0 +1,7 @@
+# Opt-in HTTP adapters
+
+Constructors send nothing. `modelFromEnv`, `sttFromEnv`, and `ttsFromEnv` return `undefined` unless their respective `OI_MODEL_ENABLED`, `OI_STT_ENABLED`, or `OI_TTS_ENABLED` is `1`. For each enabled prefix, configure `_URL`, `_TOKEN`, and optionally `_TIMEOUT_MS`. Use HTTPS outside the IPv4 loopback test fixture. The model needs `OI_MODEL_ID`, `OI_MODEL_INPUT_USD_PER_M`, and `OI_MODEL_OUTPUT_USD_PER_M`; `OI_MODEL_RETRIES` defaults to zero and is capped at three. Use a full chat-completions URL. The adapter consumes SSE incrementally and returns one complete text result under `ModelPort`; it requires usage metadata to calculate cost. It does not dispatch model-proposed tools. Only explicit retryable HTTP statuses are retried; interrupted bodies and indeterminate transport failures are not.
+
+The speech adapters implement a small JSON/base64 contract for a compatible endpoint, not a claim of integration with any specific provider. Telephony is a type and request-signer placeholder only; this package cannot dial. Use registry fallback only for repeatable/read-only operations; it tries at most one configured alternative. Health probes are injected and should honor their signal.
+
+Prior-art ideas only: streaming message transport from https://github.com/openai/openai-node and bounded workflow retries from https://github.com/temporalio/temporal. No code or dependencies were adopted.
