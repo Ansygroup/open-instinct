@@ -4,6 +4,15 @@
 
 <p align="center"><img src="docs/assets/screenshots/imessage-mock.png" alt="Three iMessage threads with the agent" width="1000"></p>
 
+## Open Instinct Super (local demo)
+
+The Super layer is a loopback-only workbench for trying assistant tasks, reviewing owner decisions, and replaying task outcomes. It uses made-up data and does not connect to live providers.
+
+- [Plain-English overview](docs/OVERVIEW.md)
+- [Owner run guide](docs/OWNER-RUN-GUIDE.md)
+- [Super roadmap](docs/SUPER-ROADMAP.md)
+- [Owner policy](docs/OWNER-POLICY.md)
+
 ## How it works
 
 <p align="center"><img src="docs/assets/brand/architecture.png" alt="Your agent talks to Sam's agent: you text your agent, the two agents do the back-and-forth through Inkbox within the key you gave Sam, and you each get one question" width="900"></p>
