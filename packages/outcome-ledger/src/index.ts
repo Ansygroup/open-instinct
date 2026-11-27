@@ -30,3 +30,5 @@ export {
 export * from "./journal.js";
 export * from "./wake-scheduler.js";
 export * from "./wake-effects.js";
+
+export * from "./idempotent-receiver.js";

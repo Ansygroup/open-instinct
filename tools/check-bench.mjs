@@ -27,7 +27,7 @@ import {
 import { detectLanguage, parseApprovalVerdict } from "../packages/language-ux/dist/index.js";
 import { MessagePressureController, OrchestraEventLog, replayEventLog } from "../packages/agent-orchestra/dist/index.js";
 import { OwnerPolicyStore } from "../packages/owner-policy/dist/index.js";
-import { createEffectWakeScheduler, JsonlOutcomeJournal, OutcomeLedger, SelfAuditVerifier } from "../packages/outcome-ledger/dist/index.js";
+import { createEffectWakeScheduler, JournalEffectReceiver, JsonlOutcomeJournal, OutcomeLedger, SelfAuditVerifier } from "../packages/outcome-ledger/dist/index.js";
 
 import { calibrateReplay, RegretVetoPredictor } from "../packages/regret-model/dist/index.js";
 import { SkillLab } from "../packages/skill-lab/dist/index.js";
@@ -295,6 +295,11 @@ export async function runCoreBenchSuite() {
   const signingFiles = ["manifest.json", "entry.json", "tests.json"].map(name => fs.readFileSync(path.join(sample, name), "utf8"));
   const signingManifest = JSON.parse(signingFiles[0]);
   bench.add("pluginSkills.signaturePayload", () => skillSignaturePayload(signingManifest, signingFiles[1], signingFiles[2]));
+
+  const receiver = new JournalEffectReceiver(new OutcomeLedger(), () => 0);
+  const effectFixture = { kind: "fixture", payload: { b: "second", a: "first" } };
+  receiver.accept("bench-fixture", effectFixture);
+  bench.add("outcomeLedger.effectReceiptReplay", () => receiver.accept("bench-fixture", effectFixture));
 
   const journalDir = fs.mkdtempSync(path.join(tmpdir(), "oi-bench-"));
   try {
