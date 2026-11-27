@@ -1,11 +1,16 @@
 // Copyright (c) the project owner
-import { createHash } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage } from "node:http";
 import type { OutcomeLedger } from "./ledger.js";
 import type { WakeEffectRecord } from "./wake-effects.js";
 
 const maxBytes = 32 * 1024;
 const keyPattern = /^[a-zA-Z0-9._:-]{1,160}$/;
+const authorizationDigest = (header: string) => createHash("sha256").update(header).digest();
+function bearerHeader(token: string) {
+  if (typeof token !== "string" || !/^[!-~]{16,512}$/.test(token)) throw new Error("Configure an explicit effect receiver bearer");
+  return `Bearer ${token}`;
+}
 const auditKind = "idempotency.receipt.v1";
 type Json = null | boolean | number | string | Json[] | { [name: string]: Json };
 function canonical(input: unknown, depth = 0): Json {
@@ -60,27 +65,32 @@ async function receive(req: IncomingMessage): Promise<unknown> {
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 /** Deliberately loopback-only test/reference adapter, not a hosted endpoint. */
-export function listenEffectReceiver(receiver: JournalEffectReceiver, port: number, faults?: { before?: () => boolean; after?: (receipt: ReceiverReceipt) => boolean }) {
+export function listenEffectReceiver(receiver: JournalEffectReceiver, port: number, options: { bearer: string; before?: () => boolean; after?: (receipt: ReceiverReceipt) => boolean }) {
+  const expected = authorizationDigest(bearerHeader(options?.bearer));
   const server = createServer({ requestTimeout: 10_000, headersTimeout: 5_000 }, async (req, res) => {
     if (req.socket.remoteAddress !== "127.0.0.1" || req.headers.host !== `127.0.0.1:${req.socket.localPort}` || req.headers.origin !== undefined) { res.writeHead(403).end(); return; }
     if (req.method !== "POST" || req.url !== "/effects") { res.writeHead(404).end(); return; }
+    if (!timingSafeEqual(expected, authorizationDigest(req.headers.authorization ?? ""))) {
+      res.writeHead(401, { connection: "close", "cache-control": "no-store" }).end(); return;
+    }
     const key = req.headers["idempotency-key"];
     if (typeof key !== "string" || !keyPattern.test(key)) { res.writeHead(400).end(); return; }
     let payload: unknown;
     try { payload = await receive(req); } catch { res.writeHead(400).end(); return; }
-    if (faults?.before?.()) { res.writeHead(503).end(); return; }
+    if (options.before?.()) { res.writeHead(503).end(); return; }
     try {
       const receipt = receiver.accept(key, payload);
-      if (faults?.after?.(receipt)) { res.destroy(); return; }
+      if (options.after?.(receipt)) { res.destroy(); return; }
       res.writeHead(receipt.replayed ? 200 : 201, { "content-type": "application/json", "cache-control": "no-store" }).end(JSON.stringify(receipt));
     } catch (error) { res.writeHead(error instanceof EffectKeyConflict ? 409 : 503).end(); }
   });
   return server.listen(port, "127.0.0.1");
 }
 export interface RetryClock { sleep(ms: number, signal: AbortSignal): Promise<void> }
-export function loopbackEffectClient(origin: string, options: { clock: RetryClock; random?: () => number; retries?: number; initialDelayMs?: number; timeoutMs?: number }) {
+export function loopbackEffectClient(origin: string, options: { bearer: string; clock: RetryClock; random?: () => number; retries?: number; initialDelayMs?: number; timeoutMs?: number }) {
   const url = new URL(origin);
   if (url.protocol !== "http:" || url.hostname !== "127.0.0.1" || !url.port || url.origin !== origin) throw new Error("Expected an exact loopback origin with a port");
+  const authorization = bearerHeader(options.bearer);
   const retries = options.retries ?? 2, base = options.initialDelayMs ?? 20, timeout = options.timeoutMs ?? 2000;
   if (!Number.isInteger(retries) || retries < 0 || retries > 5 || !Number.isInteger(base) || base < 1 || base > 1000 || !Number.isInteger(timeout) || timeout < 1 || timeout > 30_000) throw new Error("Invalid effect retry limits");
   const random = options.random ?? Math.random;
@@ -90,7 +100,7 @@ export function loopbackEffectClient(origin: string, options: { clock: RetryCloc
     for (let attempt = 0; ; attempt++) {
       signal.throwIfAborted();
       try {
-        const response = await fetch(`${origin}/effects`, { method: "POST", headers: { "content-type": "application/json", "idempotency-key": key },
+        const response = await fetch(`${origin}/effects`, { method: "POST", headers: { authorization, "content-type": "application/json", "idempotency-key": key },
           signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]), body, redirect: "error" });
         if (response.status === 409) { await response.body?.cancel(); throw new EffectKeyConflict(); }
         if (response.status === 200 || response.status === 201) {
