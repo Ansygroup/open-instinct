@@ -1,0 +1,9 @@
+# Round 7 local checks
+
+## Runtime and browser
+
+The sandbox still has Node 20.20.2, below the required Node 22.19.0. The local checks here are fixture evidence only. On Node 22.19+ with dependencies available locally, run `node tools/check-round-6.mjs` for the package-by-package build and test gate (it also checks the current benchmark and docs outputs).
+
+No headless browser or Playwright package/browser cache was available in the sandbox. Nothing was installed from the network and there are no browser screenshots. The package-scoped DOM shim test exercises mounting, events, updates, and teardown without a browser; separate tests exercise the packaged fixture server over loopback.
+
+For a real browser smoke check, build the packages on supported Node and run `node tools/check-console-browser.mjs` with a preinstalled Playwright and Chromium. If needed, set `OI_PLAYWRIGHT_MODULE` to a local Playwright module file URL, or `OI_CHROMIUM_EXECUTABLE` to a local Chromium binary. The script uses a fresh temporary journal and an ephemeral loopback server, blocks non-loopback page requests, and saves fixture-only screenshots under `docs/screens/`. It does not provision a browser.
