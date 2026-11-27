@@ -43,3 +43,23 @@ it("fixture port pushes graph changes and logs local inbox actions; unsubscribe 
   expect(port.actions).toHaveLength(2);
   expect(port.snapshot().permissions).toEqual([]);
 });
+
+it("puts the approval inbox first, isolates mixed-direction labels and names each action by target", () => {
+  const result = renderConsole({ ...fixture, approvals: [{ id: 'a"', label: 'مراجعة <draft>' }] });
+  expect(result).not.toContain("<main");
+  expect(result.indexOf("<h2 data-inbox-heading")).toBeLessThan(result.indexOf("<h2>Run timeline"));
+  expect(result).toContain("<bdi>مراجعة &lt;draft&gt;</bdi>");
+  expect(result).toContain('aria-label="Approve: مراجعة &lt;draft&gt;"');
+  expect(renderConsole({ ...fixture, readOnly: true })).toContain("Read-only view");
+});
+
+it("distinguishes connecting, truly empty and stale snapshots without stale decision controls", () => {
+  expect(renderConsole({ ...fixture, connection: "connecting" })).toContain("Connecting to the fixture API");
+  expect(renderConsole({ ...fixture, connection: "connecting" })).not.toContain("<section");
+  expect(renderConsole({ ...fixture, approvals: [], connection: "current" })).toContain("No pending approvals.");
+  const stale = renderConsole({ ...fixture, connection: "unavailable" }, "en", true);
+  expect(stale).toContain("data may be stale");
+  expect(stale).toContain("Action did not complete.");
+  expect(stale).toContain("Review draft");
+  expect(stale).not.toContain("data-action");
+});

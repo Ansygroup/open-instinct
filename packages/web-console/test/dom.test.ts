@@ -51,3 +51,30 @@ it("mounts the console, dispatches fixture form and promotion, displays live upd
     unmount(); expect(update).toBeUndefined(); expect(root.listeners.size).toBe(0);
   } finally { vi.unstubAllGlobals(); }
 });
+
+it("restores the same focused decision after repaint, then uses the inbox heading if it disappears", () => {
+  const root = new RootShim();
+  const existing = new ElementShim(); existing.dataset = { action: "approve", id: "review-fixture", targetType: "skill" };
+  const replacement = Object.assign(new ElementShim(), { dataset: { ...existing.dataset }, focus: vi.fn() });
+  const other = Object.assign(new ElementShim(), { dataset: { ...existing.dataset, targetType: "approval" }, focus: vi.fn() });
+  const heading = { focus: vi.fn() };
+  const ownerDocument = { activeElement: undefined as ElementShim | undefined };
+  let buttons = [other, replacement];
+  const enhanced = Object.assign(root, {
+    ownerDocument, contains: () => true, querySelectorAll: () => buttons,
+    querySelector: (selector: string) => selector === "[data-inbox-heading]" ? heading : null,
+  });
+  let update!: (snapshot: ConsoleState) => void;
+  const stop = mountConsole(enhanced as unknown as HTMLElement, { snapshot: () => state, subscribe: fn => { update = fn; return () => {}; }, dispatch() {} });
+  try {
+    ownerDocument.activeElement = existing;
+    update({ ...state });
+    expect(replacement.focus).toHaveBeenCalledWith({ preventScroll: true });
+    expect(other.focus).not.toHaveBeenCalled();
+    ownerDocument.activeElement = replacement;
+    buttons = [other];
+    update({ ...state, approvals: [] });
+    expect(heading.focus).toHaveBeenCalledOnce();
+    expect(other.focus).not.toHaveBeenCalled();
+  } finally { stop(); }
+});

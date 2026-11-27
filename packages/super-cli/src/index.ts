@@ -18,8 +18,8 @@ const reviewId = "fixture-skill-review";
 const fixtureApproval = "fixture-approval-v1";
 const skillId = "fixture-briefing";
 const csp = "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'";
-const page = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Open Instinct Super</title><link rel="stylesheet" href="/console.css"><script type="module" src="/bootstrap.js"></script><main class="shell"><h1>Open Instinct Super</h1><p>Local fixture mode. No providers are connected.</p><form id="connect"><label>Catalog bearer <input type="password" id="bearer" autocomplete="off" required></label><label>Owner token (optional) <input type="password" id="owner-token" autocomplete="off"></label><button>Connect</button></form><div id="console"></div></main></html>`;
-const css = `body{font:16px/1.5 system-ui;color:#14213d;background:#f5f7fb}.shell{max-width:62rem;margin:2rem auto;padding:1.5rem}section,form{background:white;border:1px solid #dce1eb;padding:1rem;margin:.8rem 0;border-radius:.6rem}label{display:inline-block;margin-right:1rem}input,button,select{font:inherit}button{margin:.4rem}h2{margin:0 0 .4rem}`;
+const page = `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Open Instinct Super</title><link rel="stylesheet" href="/console.css"><script type="module" src="/bootstrap.js"></script><main class="shell"><h1>Open Instinct Super</h1><p>Local fixture mode. No providers are connected.</p><form id="connect"><label>Catalog bearer <input type="password" id="bearer" autocomplete="off" required></label><label>Owner token (optional) <input type="password" id="owner-token" autocomplete="off"></label><button>Connect</button></form><div id="console" tabindex="-1"></div></main></html>`;
+const css = `body{font:16px/1.5 system-ui;color:#14213d;background:#f5f7fb}.shell{max-inline-size:62rem;margin:clamp(.5rem,4vw,2rem) auto;padding:clamp(.5rem,3vw,1.5rem);overflow-wrap:anywhere}section,form{background:white;border:1px solid #dce1eb;padding:1rem;margin:.8rem 0;border-radius:.6rem}label{display:inline-block;margin-inline-end:.75rem}input,button,select{font:inherit}button{margin:.4rem;max-inline-size:100%;overflow-wrap:anywhere}input,select{max-inline-size:100%;box-sizing:border-box}:focus-visible{outline:3px solid #174f9b;outline-offset:3px}[data-connection]{font-weight:600}h2{margin:0 0 .4rem}`;
 const bootstrap = `import { ApiConsolePort, mountConsole } from '/assets/console.js';
 let unmount;
 const form = document.querySelector('#connect');
@@ -31,12 +31,9 @@ form.addEventListener('submit', event => {
   unmount?.();
   const root = document.querySelector('#console');
   try {
-    const port = new ApiConsolePort({ bearer, ownerToken: ownerToken || undefined, onError: () => {
-      const status = root.querySelector('[data-status]');
-      if (status) status.textContent = 'Could not refresh the fixture API. Check the bearer.';
-    } });
+    const port = new ApiConsolePort({ bearer, ownerToken: ownerToken || undefined });
     unmount = mountConsole(root, port);
-  } catch { root.textContent = 'Enter a valid catalog bearer.'; }
+  } catch { root.textContent = 'Enter a valid catalog bearer.'; root.focus(); }
 });`;
 
 type Env = Readonly<Record<string, string | undefined>>;

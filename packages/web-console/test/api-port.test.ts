@@ -55,3 +55,19 @@ it("renders owner promotion and sends an authenticated challenge and decision ov
   expect(promoted).toBe(true);
   expect(port.snapshot().approvals).toEqual([]);
 });
+
+it("keeps the last snapshot on a failed poll and recovers on an unchanged 304", async () => {
+  const tag = 'W/"fixture"';
+  const port = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async (_url, options) => {
+    if (++calls === 1) return Response.json({ ...fixture, approvals: [{ id: "a", label: "Fixture approval" }] }, { headers: { etag: tag } });
+    expect(new Headers(options?.headers).get("if-none-match")).toBe(tag);
+    return new Response(null, { status: calls === 2 ? 503 : 304 });
+  } });
+  let calls = 0;
+  expect(port.snapshot().connection).toBe("connecting");
+  await port.refresh();
+  await expect(port.refresh()).rejects.toThrow(/503/);
+  expect(port.snapshot()).toMatchObject({ connection: "unavailable", approvals: [{ id: "a" }] });
+  await port.refresh();
+  expect(port.snapshot()).toMatchObject({ connection: "current", approvals: [{ id: "a" }] });
+});

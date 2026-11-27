@@ -36,9 +36,9 @@ try {
   await page.getByRole("button", { name: "Connect", exact: true }).click();
   await page.getByText("Fixture-only server ready").waitFor();
   await page.screenshot({ path: join(dir, "round-7-console-inbox.png"), fullPage: true });
-  await page.getByRole("button", { name: "Promote", exact: true }).click();
+  await page.getByRole("button", { name: "Promote: Review Fixture Briefing", exact: true }).click();
   await page.getByText("Fixture skill decision recorded").waitFor();
-  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await page.getByRole("button", { name: "Approve: Review mock approval", exact: true }).click();
   await page.getByText("Fixture approval decision recorded").waitFor();
   await page.screenshot({ path: join(dir, "round-7-console-decisions.png"), fullPage: true });
   console.log("Packaged console browser smoke passed (loopback fixtures only). Screenshots are in docs/screens.");

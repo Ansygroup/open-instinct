@@ -2,7 +2,7 @@
 import type { ConsoleAction, ConsolePort, ConsoleState } from "./index.js";
 
 type Observer = (state: ConsoleState) => void;
-const empty: ConsoleState = { chat: [], agents: [], timeline: [], memory: [], approvals: [], permissions: [], readOnly: true };
+const empty: ConsoleState = { chat: [], agents: [], timeline: [], memory: [], approvals: [], permissions: [], readOnly: true, connection: "connecting" };
 function parseSnapshot(value: unknown): ConsoleState {
   if (!value || typeof value !== "object") throw new Error("Invalid console snapshot");
   const snapshot = value as Record<string, unknown>;
@@ -76,21 +76,30 @@ export class ApiConsolePort implements ConsolePort {
     if (!this.#active) this.#active = this.#read().finally(() => { this.#active = undefined; });
     return this.#active;
   }
+  #publish(state: ConsoleState) {
+    this.#state = state;
+    for (const listener of this.#listeners) listener(this.snapshot());
+  }
   async #read() {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5_000);
     try {
       const response = await this.#request(`${this.#base}/console/state`, { headers: { authorization: `Bearer ${this.options.bearer}`, ...(this.#etag ? { "if-none-match": this.#etag } : {}) }, signal: controller.signal,
         redirect: "error", cache: "no-store", credentials: "omit" });
-      if (response.status === 304 && this.#etag) return;
+      if (response.status === 304 && this.#etag) {
+        if (this.#state.connection !== "current") this.#publish({ ...this.#state, connection: "current" });
+        return;
+      }
       if (!response.ok) throw new Error(`Console request failed (${response.status})`);
       const parsed = { ...parseSnapshot(await response.json()), ownerActions: Boolean(this.options.ownerToken) };
       this.#etag = response.headers.get("etag") ?? undefined;
       const fingerprint = this.#etag ?? JSON.stringify(parsed);
-      if (fingerprint === this.#fingerprint) return;
+      if (fingerprint === this.#fingerprint && this.#state.connection === "current") return;
       this.#fingerprint = fingerprint;
-      this.#state = parsed;
-      for (const listener of this.#listeners) listener(this.snapshot());
+      this.#publish({ ...parsed, connection: "current" });
+    } catch (error) {
+      if (this.#state.connection !== "unavailable") this.#publish({ ...this.#state, connection: "unavailable" });
+      throw error;
     } finally { clearTimeout(timer); }
   }
 }
