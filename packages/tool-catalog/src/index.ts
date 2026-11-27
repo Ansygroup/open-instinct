@@ -20,3 +20,10 @@ export {
   type FixtureIntegrationNodeId,
   type FixtureIntegrationNodeKind,
 } from "./integration-nodes.js";
+
+export {
+  FINANCE_TOOL_DEFINITIONS,
+  registerFinanceToolManifests,
+  type FinanceToolDefinition,
+  type FinanceToolId,
+} from "./finance-tools.js";
