@@ -32,6 +32,18 @@
     "outcomeLedger.verifyAndClose": {
       "maxMeanMs": 0.15,
       "maxP95Ms": 0.4
+    },
+    "orchestra.messageAdmission": {
+      "maxMeanMs": 0.05,
+      "maxP95Ms": 0.15
+    },
+    "regretModel.predict.100_training_rows": {
+      "maxMeanMs": 0.1,
+      "maxP95Ms": 0.25
+    },
+    "skillLab.compare.10_pairs": {
+      "maxMeanMs": 1,
+      "maxP95Ms": 2
     }
   }
 }

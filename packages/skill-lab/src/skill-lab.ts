@@ -1,0 +1,174 @@
+// Copyright (c) the project owner
+
+import type { OrchestraEvent } from "@open-instinct/agent-orchestra";
+import {
+  compareRunsAB,
+  evaluateSuite,
+  renderABReportMarkdown,
+  type ABComparisonReport,
+  type EvalChecker,
+} from "@open-instinct/eval-harness";
+
+export type SkillLifecycleStatus = "draft" | "active" | "rejected_by_owner" | "retired";
+
+export interface SkillPlaybook {
+  readonly skillId: string;
+  readonly version: number;
+  readonly title: string;
+  readonly triggerDescription: string;
+  readonly instructionsMarkdown: string;
+  readonly requiredCapabilities: readonly string[];
+  status: SkillLifecycleStatus;
+}
+
+export interface SkillLintResult {
+  readonly valid: boolean;
+  readonly issues: readonly string[];
+}
+
+const SECRET_LIKE_RE = /\b(?:sk-[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|ghp_[A-Za-z0-9]{20,})\b/;
+
+export function lintSkillPlaybook(skill: SkillPlaybook): SkillLintResult {
+  const issues: string[] = [];
+  if (!/^[a-z0-9][a-z0-9._-]{1,63}$/.test(skill.skillId)) {
+    issues.push(`Invalid skillId '${skill.skillId}'`);
+  }
+  if (!skill.title.trim()) {
+    issues.push("Missing skill title");
+  }
+  if (!skill.instructionsMarkdown.trim()) {
+    issues.push("Empty instructionsMarkdown");
+  }
+  if (SECRET_LIKE_RE.test(skill.instructionsMarkdown)) {
+    issues.push("Skill instructions appear to contain a raw secret/API key");
+  }
+  return { valid: issues.length === 0, issues };
+}
+
+export interface SkillReplayEpisode {
+  readonly episodeId: string;
+  readonly baselineEvents: readonly OrchestraEvent[];
+  readonly candidateEvents: readonly OrchestraEvent[];
+  readonly checkers: readonly EvalChecker[];
+}
+
+export interface SkillABProposal {
+  readonly proposalId: string;
+  readonly skill: SkillPlaybook;
+  readonly lint: SkillLintResult;
+  readonly abReport: ABComparisonReport;
+  readonly recommendation: "promote" | "reject";
+  readonly recommendationSummary: string;
+  readonly markdownSummary: string;
+  ownerDecision?: "promoted" | "rejected";
+}
+
+/**
+ * Skill laboratory running offline A/B replay comparisons via `@open-instinct/eval-harness`
+ * and preparing a transparent `promote` vs `reject` recommendation—while NEVER auto-promoting
+ * without an explicit `applyOwnerDecision(proposalId, decision)` call from the owner.
+ */
+export class SkillLab {
+  private readonly skills = new Map<string, SkillPlaybook>();
+  private readonly proposals = new Map<string, SkillABProposal>();
+  private propSeq = 1;
+
+  public registerDraft(skill: Omit<SkillPlaybook, "status">): SkillPlaybook {
+    const rec: SkillPlaybook = {
+      ...skill,
+      status: "draft",
+    };
+    const key = this.keyFor(rec);
+    if (this.skills.has(key)) throw new Error("Skill version already registered");
+    this.skills.set(key, structuredClone(rec));
+    return structuredClone(rec);
+  }
+
+  public evaluateCandidateAB(params: {
+    skill: SkillPlaybook;
+    baselineLabel?: string;
+    episodes: readonly SkillReplayEpisode[];
+  }): SkillABProposal {
+    const skill = this.skills.get(this.keyFor(params.skill));
+    if (!skill || skill.status !== "draft") throw new Error("Register a draft first");
+    const ids = new Set(params.episodes.map(({ episodeId }) => episodeId));
+    if (!ids.size || ids.has("") || ids.size !== params.episodes.length) {
+      throw new Error("Replay requires nonempty, uniquely identified paired episodes");
+    }
+    const lint = lintSkillPlaybook(skill);
+    const baselineSuite = evaluateSuite(
+      params.baselineLabel ?? "incumbent-baseline",
+      params.episodes.map((ep) => ({
+        episodeId: ep.episodeId,
+        events: ep.baselineEvents,
+        checkers: ep.checkers,
+      })),
+    );
+    const candidateSuite = evaluateSuite(
+      `${params.skill.skillId}@v${params.skill.version}`,
+      params.episodes.map((ep) => ({
+        episodeId: ep.episodeId,
+        events: ep.candidateEvents,
+        checkers: ep.checkers,
+      })),
+    );
+
+    const abReport = compareRunsAB(baselineSuite, candidateSuite);
+    const shouldPromote =
+      lint.valid && abReport.recommendation === "promote_candidate";
+
+    const recommendation: "promote" | "reject" = shouldPromote ? "promote" : "reject";
+    const recommendationSummary = !lint.valid
+      ? `Recommend REJECT: skill lint failed (${lint.issues.join("; ")})`
+      : shouldPromote
+        ? `Recommend PROMOTE '${params.skill.skillId}@v${params.skill.version}': passRate ${(abReport.passRateBaseline * 100).toFixed(0)}% -> ${(abReport.passRateCandidate * 100).toFixed(0)}%, meanLatencyDelta=${abReport.meanWallTimeDeltaMs}ms, meanCostDelta=$${abReport.meanCostDeltaUsd.toFixed(6)} (owner decides)`
+        : `Recommend REJECT '${params.skill.skillId}@v${params.skill.version}': ${abReport.recommendation} (safetyRegressions=${abReport.safetyRegressions}, passRateDelta=${abReport.passRateDelta})`;
+
+    const proposal: SkillABProposal = {
+      proposalId: `skill-prop-${this.propSeq++}`,
+      skill: structuredClone(skill),
+      lint,
+      abReport,
+      recommendation,
+      recommendationSummary,
+      markdownSummary: renderABReportMarkdown(abReport),
+    };
+
+    this.proposals.set(proposal.proposalId, proposal);
+    return structuredClone(proposal);
+  }
+
+  /**
+   * Only the owner decides whether a candidate skill becomes `active` or `rejected_by_owner`.
+   */
+  public applyOwnerDecision(
+    proposalId: string,
+    decision: "promote" | "reject",
+  ): SkillPlaybook {
+    const prop = this.proposals.get(proposalId);
+    if (!prop) throw new Error(`Unknown skill proposal '${proposalId}'`);
+
+    const key = this.keyFor(prop.skill);
+    const stored = this.skills.get(key);
+    if (!stored || stored.status !== "draft") throw new Error("Skill version already decided");
+    if (decision === "promote") {
+      stored.status = "active";
+      prop.ownerDecision = "promoted";
+    } else {
+      stored.status = "rejected_by_owner";
+      prop.ownerDecision = "rejected";
+    }
+    this.skills.set(key, stored);
+    return structuredClone(stored);
+  }
+
+  private keyFor(skill: Pick<SkillPlaybook, "skillId" | "version">): string {
+    return `${skill.skillId}@v${skill.version}`;
+  }
+
+  public listActiveSkills(): SkillPlaybook[] {
+    return Array.from(this.skills.values())
+      .filter((s) => s.status === "active")
+      .map((s) => structuredClone(s));
+  }
+}

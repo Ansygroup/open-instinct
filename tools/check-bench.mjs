@@ -24,9 +24,12 @@ import {
   TtlCache,
 } from "../packages/perf/dist/index.js";
 import { detectLanguage, parseApprovalVerdict } from "../packages/language-ux/dist/index.js";
-import { OrchestraEventLog, replayEventLog } from "../packages/agent-orchestra/dist/index.js";
+import { MessagePressureController, OrchestraEventLog, replayEventLog } from "../packages/agent-orchestra/dist/index.js";
 import { OwnerPolicyStore } from "../packages/owner-policy/dist/index.js";
 import { OutcomeLedger, SelfAuditVerifier } from "../packages/outcome-ledger/dist/index.js";
+
+import { RegretVetoPredictor } from "../packages/regret-model/dist/index.js";
+import { SkillLab } from "../packages/skill-lab/dist/index.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_BUDGET_PATH = path.join(REPO_ROOT, "bench", "budgets.json");
@@ -196,6 +199,34 @@ export async function runCoreBenchSuite() {
     },
     { iterations: 120, warmupIterations: 30 },
   );
+
+  const notification = { id: "fake-notice", text: "Fixture ready" };
+  let messageTime = 0;
+  const pressure = new MessagePressureController({ nowMs: () => (messageTime += 200), settings: {
+    enforcePingBudget: true, maxPingsPerWindow: 1, pingWindowMs: 100,
+  } });
+  bench.add("orchestra.messageAdmission", () => pressure.submit(notification));
+
+  const features = { capability: "draft", action: "summarize", reversible: true };
+  const predictor = new RegretVetoPredictor({ ownerPolicy: policyStore });
+  predictor.trainOnHistory(Array.from({ length: 100 }, (_, i) => ({
+    episodeId: `fake-${i}`, features, outcome: i % 5 ? "owner_approved" : "owner_vetoed",
+  })));
+  bench.add("regretModel.predict.100_training_rows", () => predictor.predict(features));
+
+  const replay = new OrchestraEventLog("fixture");
+  replay.append({ timestampMs: 0, kind: "run.started", payload: { initialAgentId: "lead" } });
+  replay.append({ timestampMs: 20, kind: "run.completed", payload: { finalOutput: "done", wallTimeMs: 20 } });
+  const events = replay.events();
+  const episodes = Array.from({ length: 10 }, (_, i) => ({
+    episodeId: `fake-${i}`, baselineEvents: events, candidateEvents: events, checkers: [],
+  }));
+  bench.add("skillLab.compare.10_pairs", () => {
+    const lab = new SkillLab();
+    const skill = lab.registerDraft({ skillId: "fixture", version: 1, title: "Fixture",
+      instructionsMarkdown: "Summarize", triggerDescription: "fixture", requiredCapabilities: [] });
+    return lab.evaluateCandidateAB({ skill, episodes });
+  });
 
   return bench.run();
 }
