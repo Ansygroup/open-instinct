@@ -5,6 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Type } from "typebox";
+import type { MemoryCategory, MemoryStore as EvolvedMemoryStore } from "@open-instinct/memory-evolve";
 import type { ApprovalStore } from "./approvals.js";
 import type { AuditLog } from "./audit.js";
 import type { MemoryStore } from "./memory.js";
@@ -19,6 +20,8 @@ import type { Approval, AuditKind, InstinctConfig } from "./types.js";
 
 export interface CoreToolDeps {
   memory: MemoryStore;
+  /** Optional structured self-improving memory store (@open-instinct/memory-evolve). When provided, registers owner-only `memory_query` and `memory_correct`. */
+  evolvedMemory?: EvolvedMemoryStore;
   scheduler: Scheduler;
   approvals: ApprovalStore;
   audit: AuditLog;
@@ -67,7 +70,7 @@ export function coreTools(deps: CoreToolDeps): RegisteredTool[] {
 // Memory
 // ---------------------------------------------------------------------------
 
-function memoryTools({ memory }: CoreToolDeps): RegisteredTool[] {
+function memoryTools({ memory, evolvedMemory }: CoreToolDeps): RegisteredTool[] {
   // Memory holds the owner's private notes, so reading it needs the same capability as
   // writing it. The prompt digest already gives the model what it needs for most turns.
   const memoryRead = defineTool({
@@ -113,7 +116,100 @@ function memoryTools({ memory }: CoreToolDeps): RegisteredTool[] {
     },
   });
 
-  return [memoryRead, memoryWrite, journalAppend];
+  if (!evolvedMemory) {
+    return [memoryRead, memoryWrite, journalAppend];
+  }
+
+  const memoryQuery = defineTool({
+    name: "memory_query",
+    label: "Query evolved memory",
+    description:
+      "Search structured owner memory facts (Arabic & English) with confidence scores and why-trace provenance, or explain a specific factId. Owner trust tier only.",
+    parameters: Type.Object({
+      text: Type.Optional(Type.String({ description: "Search keywords or phrase (Arabic or English)" })),
+      category: Type.Optional(Type.String({ description: "preference | profile | relationship | routine | constraint | fact" })),
+      explainFactId: Type.Optional(Type.String({ description: "Optional fact ID (mem_...) to return its full why-trace explanation" })),
+      onlyNeedsReverify: Type.Optional(Type.Boolean({ description: "If true, list only high-impact facts needing owner re-verification" })),
+      limit: Type.Optional(Type.Number({ description: "Maximum results, default 10" })),
+    }),
+    meta: {
+      capabilities: ["memory.write"],
+      group: "memory",
+      describe: (a) => `memory_query: ${argText(a, "explainFactId") || argText(a, "text") || "list"}`,
+    },
+    execute: async ({ text, category, explainFactId, onlyNeedsReverify, limit }, ctx) => {
+      if (ctx.principal.kind !== "owner" || ctx.principal.tier !== "owner") {
+        return fail("Only the owner may query structured memory.");
+      }
+      const now = ctx.now();
+      if (explainFactId?.trim()) {
+        const exp = evolvedMemory.explain(explainFactId.trim(), now);
+        return textResult(exp.summary);
+      }
+      const hits = evolvedMemory.query({
+        subject: "owner",
+        ...(text ? { text } : {}),
+        ...(category ? { category: category as MemoryCategory } : {}),
+        ...(onlyNeedsReverify ? { onlyNeedsReverify: true } : {}),
+        limit: limit ?? 10,
+        touch: true,
+        now,
+      });
+      if (hits.length === 0) return textResult("No matching memory facts.");
+      const lines = hits.map(
+        (h) =>
+          `${h.fact.id} [${h.fact.category}/${h.fact.key}] "${h.fact.value}" (confidence=${h.effectiveConfidence.toFixed(2)}, source=${h.fact.source}${h.fact.lockedByCorrection ? ", locked" : ""}${h.fact.needsReverify ? ", NEEDS_REVERIFY" : ""})`,
+      );
+      return textResult(lines.join("\n"));
+    },
+  });
+
+  const memoryCorrect = defineTool({
+    name: "memory_correct",
+    label: "Correct memory fact",
+    description:
+      "Record an authoritative owner correction that supersedes earlier facts on the same key or targetId, locking confidence at 1.0 so weaker inferences never overwrite it. Owner trust tier only.",
+    parameters: Type.Object({
+      key: Type.Optional(Type.String({ description: "Topic key, e.g. seat_preference or المشروب_المفضل" })),
+      targetId: Type.Optional(Type.String({ description: "Specific fact ID (mem_...) to supersede" })),
+      category: Type.Optional(Type.String({ description: "preference | profile | relationship | routine | constraint | fact" })),
+      newValue: Type.String({ description: "The corrected statement in the owner's words" }),
+      tags: Type.Optional(Type.Array(Type.String())),
+    }),
+    meta: {
+      capabilities: ["memory.write"],
+      group: "memory",
+      describe: (a) => `memory_correct ${argText(a, "key") || argText(a, "targetId")}: ${argText(a, "newValue")}`,
+    },
+    execute: async ({ key, targetId, category, newValue, tags }, ctx) => {
+      if (ctx.principal.kind !== "owner" || ctx.principal.tier !== "owner") {
+        return fail("Only the owner may correct structured memory.");
+      }
+      if (!key?.trim() && !targetId?.trim()) {
+        return fail("Provide either key or targetId to correct.");
+      }
+      const res = evolvedMemory.correct({
+        subject: "owner",
+        ...(targetId ? { targetId: targetId.trim() } : {}),
+        ...(key ? { key: key.trim() } : {}),
+        ...(category ? { category: category as MemoryCategory } : {}),
+        newValue,
+        ...(tags ? { tags } : {}),
+        provenance: {
+          conversationId: ctx.conversationKey,
+          excerpt: newValue,
+          timestamp: ctx.now().toISOString(),
+          speaker: ctx.principal.id,
+        },
+        now: ctx.now(),
+      });
+      const supersededNote =
+        res.supersededIds.length > 0 ? ` (superseded: ${res.supersededIds.join(", ")})` : "";
+      return textResult(`Corrected memory ${res.fact.id} [${res.fact.key}] = "${res.fact.value}"${supersededNote}.`);
+    },
+  });
+
+  return [memoryRead, memoryWrite, journalAppend, memoryQuery, memoryCorrect];
 }
 
 // ---------------------------------------------------------------------------

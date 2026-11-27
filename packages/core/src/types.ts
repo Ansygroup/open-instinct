@@ -258,6 +258,8 @@ export interface InstinctConfig {
     journal: boolean;
     /** Text a one-line "on it" on iMessage/SMS when a reply passes the budget, instead of silence until it is done. */
     ackSlowReplies?: boolean;
+    /** Automatically extract durable facts & user corrections after owner turns (off by default). */
+    learnMemoryAfterTurn?: boolean;
   };
 }
 

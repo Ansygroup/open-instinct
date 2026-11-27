@@ -10,6 +10,7 @@ export * from "./contacts.js";
 export * from "./principal.js";
 export * from "./envelope.js";
 export * from "./memory.js";
+export * from "./evolved-memory.js";
 export * from "./model.js";
 export * from "./tools.js";
 export * from "./persona.js";

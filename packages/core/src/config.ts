@@ -58,6 +58,7 @@ export function configFromEnv(env: NodeJS.ProcessEnv): InstinctConfig {
   const timezone = env.INSTINCT_OWNER_TIMEZONE?.trim() || env.INSTINCT_TIMEZONE?.trim();
   if (timezone) cfg.owner.timezone = timezone;
   if (/^(1|true|yes)$/i.test((env.INSTINCT_ACK_SLOW_REPLIES ?? "").trim())) cfg.features.ackSlowReplies = true;
+  if (/^(1|true|yes)$/i.test((env.INSTINCT_LEARN_MEMORY ?? "").trim())) cfg.features.learnMemoryAfterTurn = true;
   if (env.INSTINCT_MODEL?.trim()) cfg.model.primary = env.INSTINCT_MODEL.trim();
   if (env.INSTINCT_AGENT_NAME?.trim()) cfg.agent.name = env.INSTINCT_AGENT_NAME.trim();
   if (env.INKBOX_AGENT_HANDLE?.trim()) cfg.agent.handle = normalizeHandle(env.INKBOX_AGENT_HANDLE);

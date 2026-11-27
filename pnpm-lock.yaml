@@ -190,6 +190,9 @@ importers:
       '@earendil-works/pi-mcp':
         specifier: ^1.0.1
         version: 1.0.1
+      '@open-instinct/memory-evolve':
+        specifier: workspace:*
+        version: link:../memory-evolve
       pdfkit:
         specifier: ^0.20.2
         version: 0.20.2

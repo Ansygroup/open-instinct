@@ -17,7 +17,12 @@ import { streamSimple } from "@earendil-works/pi-ai/compat";
 import type { ApprovalMatch, ApprovalStore } from "./approvals.js";
 import type { AuditLog } from "./audit.js";
 import type { ContactStore } from "./contacts.js";
+import { ModelMemoryExtractor } from "./evolved-memory.js";
 import type { MemoryStore } from "./memory.js";
+import type {
+  MemoryExtractor,
+  MemoryStore as EvolvedMemoryStore,
+} from "@open-instinct/memory-evolve";
 import { OwnerNotifier } from "./notifier.js";
 import { DEFAULT_TIER_TABLE, SPEND_CAPABILITIES, type PolicyEngine } from "./policy.js";
 import { looksLikePhone, normalizePhone, resolvePrincipal } from "./principal.js";
@@ -80,6 +85,10 @@ export interface RuntimeDeps {
   setupSummary?: () => string | undefined;
   a2aStore?: A2AStore;
   loadA2ATask?: (taskId: string) => Promise<unknown>;
+  /** Optional structured self-improving memory store (@open-instinct/memory-evolve). */
+  evolvedMemory?: EvolvedMemoryStore;
+  /** Optional extractor override for after-turn learning; defaults to ModelMemoryExtractor over `model` when `config.features.learnMemoryAfterTurn` is enabled. */
+  memoryExtractor?: MemoryExtractor;
 }
 
 export interface HandleResult {
@@ -567,6 +576,7 @@ export class AgentRuntime {
 
     const promptedBefore = approvals.promptedToken();
     // Only a run the owner started with their own words may settle an approval through a tool.
+    const isDirectOwnerTurn = principal.kind === "owner" && principal.tier === "owner" && !group && !msg.meta?.delegatedResult && APPROVAL_CHANNELS.has(msg.channel);
     conv.ownerTurn = principal.kind === "owner" && !group && !msg.meta?.delegatedResult && APPROVAL_CHANNELS.has(msg.channel);
     const ack = this.startSlowReplyAck(msg, principal, group || arrival.queued || Boolean(msg.meta?.delegatedResult));
     const run = conv.run(prompt).finally(() => {
@@ -580,10 +590,39 @@ export class AgentRuntime {
     await ack.stop();
     const reply = this.replyText(outcome, principal);
     if (!outcome.ok) this.auditError(conv.key, principal, outcome.error);
+    if (outcome.ok && isDirectOwnerTurn && config.features.learnMemoryAfterTurn && this.deps.evolvedMemory) {
+      await this.runAfterTurnMemoryLearn(conv.key, text, reply);
+    }
     if (DELIVERABLE.has(msg.channel) && reply) {
       await this.deliver(conv, reply, { keepPrompt: approvals.promptedToken() !== promptedBefore, arrivedSeq: arrival.arrivedSeq, failure: !outcome.ok });
     }
     return { ...base, acked: true, reply: joinReply(reply) };
+  }
+
+  private async runAfterTurnMemoryLearn(conversationKey: string, ownerText: string, assistantReply: string): Promise<void> {
+    const store = this.deps.evolvedMemory;
+    if (!store || !ownerText.trim()) return;
+    const extractor =
+      this.deps.memoryExtractor ??
+      new ModelMemoryExtractor({
+        model: this.deps.model,
+        streamFn: this.deps.streamFn,
+        getApiKey: this.deps.getApiKey,
+      });
+    const ts = this.now();
+    try {
+      await store.learnFromConversation(
+        [
+          { role: "owner", text: ownerText, timestamp: ts.toISOString(), speaker: "owner" },
+          ...(assistantReply.trim() ? [{ role: "assistant" as const, text: assistantReply, timestamp: ts.toISOString() }] : []),
+        ],
+        extractor,
+        { conversationId: conversationKey, speaker: "owner", now: ts },
+      );
+    } catch (error) {
+      // Memory extraction must never fail an owner turn; audit and continue.
+      this.auditError(conversationKey, this.ownerPrincipal(), error);
+    }
   }
 
   /** Scheduled jobs run as the owner in their own conversation; results go to the owner's phone. */
@@ -1053,8 +1092,12 @@ export class AgentRuntime {
    * only, and nobody else gets anything.
    */
   private memoryDigestFor(principal: Principal): string {
-    const { memory, policy } = this.deps;
-    if (principal.kind === "owner" && principal.tier === "owner") return memory.digest(4000, this.now());
+    const { memory, evolvedMemory, policy } = this.deps;
+    if (principal.kind === "owner" && principal.tier === "owner") {
+      const base = memory.digest(4000, this.now());
+      const evolved = evolvedMemory?.renderMarkdownDigest({ subject: "owner", now: this.now() }).trim() ?? "";
+      return [base, evolved].filter(Boolean).join("\n\n");
+    }
     const permission = policy.permissionFor(principal.tier, "owner.profile.preferences");
     if (permission !== "yes" && permission !== "partial") return "";
     const prefs = memory.preferencesDigest(permission === "yes" ? 1500 : 600);
