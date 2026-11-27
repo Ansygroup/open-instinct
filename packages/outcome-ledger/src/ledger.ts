@@ -32,10 +32,12 @@ export interface OutcomeTaskRecord {
   readonly taskId: string;
   readonly ownerId: string;
   readonly requestText: string;
+  readonly requiredDeliverables?: readonly string[];
   readonly createdAtMs: number;
   readonly dueAtMs: number;
   state: LedgerTaskState;
   closedAtMs?: number;
+  completionVerification?: "passed" | "owner-waived";
   headlineResult?: string;
   blockerOrFailureDetail?: string;
   nextActionRecommended?: string;
@@ -51,6 +53,7 @@ export interface OpenTaskInput {
   readonly taskId?: string;
   readonly ownerId: string;
   readonly requestText: string;
+  readonly requiredDeliverables?: readonly string[];
   readonly dueAtMs?: number;
   readonly defaultSlaMs?: number;
   readonly initialFollowUpMs?: number;
@@ -133,7 +136,7 @@ export function formatResultsFirstSummary(
  */
 export class OutcomeLedger {
   private readonly nowMs: () => number;
-  private readonly tasks = new Map<string, OutcomeTaskRecord>();
+  readonly #tasks = new Map<string, OutcomeTaskRecord>();
   private taskSeq = 1;
   private wakeSeq = 1;
 
@@ -145,7 +148,7 @@ export class OutcomeLedger {
     for (const row of this.#journal?.replay() ?? []) {
       if (row.kind === "audit") this.#audit.push(row.entry);
       else {
-        this.tasks.set(row.task.taskId, row.task);
+        this.#tasks.set(row.task.taskId, row.task);
         for (const wake of row.task.followUps) this.wakeSeq = Math.max(this.wakeSeq, (Number(wake.wakeId.slice(5)) || 0) + 1);
       }
     }
@@ -164,7 +167,7 @@ export class OutcomeLedger {
   #commit(...tasks: OutcomeTaskRecord[]): void {
     if (!tasks.length) return;
     this.#journal?.append(tasks.map(task => ({ kind: "task", task })));
-    for (const task of tasks) this.tasks.set(task.taskId, task);
+    for (const task of tasks) this.#tasks.set(task.taskId, task);
   }
 
   public openTask(input: OpenTaskInput): {
@@ -174,9 +177,9 @@ export class OutcomeLedger {
     const now = this.nowMs();
     let taskId = input.taskId;
     if (taskId === undefined) {
-      do { taskId = `task-${this.taskSeq++}`; } while (this.tasks.has(taskId));
+      do { taskId = `task-${this.taskSeq++}`; } while (this.#tasks.has(taskId));
     }
-    if (this.tasks.has(taskId)) throw new Error("Task ID already exists");
+    if (this.#tasks.has(taskId)) throw new Error("Task ID already exists");
     const dueAtMs = input.dueAtMs ?? now + (input.defaultSlaMs ?? 300_000);
     const shortReq =
       input.requestText.length > 64
@@ -197,6 +200,7 @@ export class OutcomeLedger {
       taskId,
       ownerId: input.ownerId,
       requestText: input.requestText,
+      ...(input.requiredDeliverables ? { requiredDeliverables: [...input.requiredDeliverables] } : {}),
       createdAtMs: now,
       dueAtMs,
       state: "in_progress",
@@ -249,19 +253,20 @@ export class OutcomeLedger {
     if (this.#ownerPolicy?.requiresTaskVerification(input.taskId) !== false) {
       throw new Error("Verified completion required");
     }
-    return this.#sealDone(input);
+    return this.#sealDone(input, "owner-waived");
   }
 
   public verifyCompletion(input: SelfAuditVerificationInput) {
     const task = this.requireTask(input.taskId);
     this.assertNotClosed(task);
-    const bound = { ...input, originalRequest: task.requestText };
+    const bound = { ...input, originalRequest: task.requestText,
+      requiredDeliverables: [...new Set([...(task.requiredDeliverables ?? []), ...(input.requiredDeliverables ?? [])])] };
     const verification = new SelfAuditVerifier().verify(bound);
     if (verification.passedForDone || this.#ownerPolicy?.requiresTaskVerification(task.taskId) === false) {
       const headlineResult = verification.passedForDone
         ? (verification.weakSpotReport.hasWeakSpots ? `${bound.proposedResult} (${verification.weakSpotReport.summaryText})` : bound.proposedResult)
         : `${bound.proposedResult} (owner waived verification; ${verification.weakSpotReport.summaryText})`;
-      const closed = this.#sealDone({ taskId: task.taskId, headlineResult, evidence: bound.evidence });
+      const closed = this.#sealDone({ taskId: task.taskId, headlineResult, evidence: bound.evidence }, verification.passedForDone ? "passed" : "owner-waived");
       return { verification, closedState: "done" as const, completionReport: closed.completionReport };
     }
     const closed = this.closeBlockedOrFailed({ taskId: task.taskId, state: "blocked", headlineResult: "Verification did not pass",
@@ -269,7 +274,7 @@ export class OutcomeLedger {
     return { verification, closedState: "blocked" as const, completionReport: closed.completionReport };
   }
 
-  #sealDone(input: CloseDoneInput): { task: OutcomeTaskRecord; completionReport: string } {
+  #sealDone(input: CloseDoneInput, verification: "passed" | "owner-waived"): { task: OutcomeTaskRecord; completionReport: string } {
     const rec = this.requireTask(input.taskId);
     this.assertNotClosed(rec);
 
@@ -284,6 +289,7 @@ export class OutcomeLedger {
     }
 
     rec.state = "done";
+    rec.completionVerification = verification;
     rec.closedAtMs = now;
     rec.headlineResult = input.headlineResult;
     const report = this.sealSingleCompletionReport(rec, now);
@@ -353,7 +359,7 @@ export class OutcomeLedger {
   public pendingWakes(): Array<{ taskId: string; ownerId: string; wake: FollowUpWake }> {
     const now = this.nowMs();
     const due: Array<{ taskId: string; ownerId: string; wake: FollowUpWake }> = [];
-    for (const task of this.tasks.values()) if (!this.isClosed(task.state)) {
+    for (const task of this.#tasks.values()) if (!this.isClosed(task.state)) {
       for (const wake of task.followUps) if (wake.firedAtMs === undefined && wake.wakeAtMs <= now) {
         due.push({ taskId: task.taskId, ownerId: task.ownerId, wake: structuredClone(wake) });
       }
@@ -376,7 +382,7 @@ export class OutcomeLedger {
   public sweepOverdueToFailed(): OutcomeTaskRecord[] {
     const now = this.nowMs();
     const swept: OutcomeTaskRecord[] = [];
-    for (const stored of this.tasks.values()) {
+    for (const stored of this.#tasks.values()) {
       if (!this.isClosed(stored.state) && now > stored.dueAtMs) {
         const rec = structuredClone(stored);
         rec.state = "failed";
@@ -393,7 +399,7 @@ export class OutcomeLedger {
   }
 
   public getTask(taskId: string): OutcomeTaskRecord | undefined {
-    const rec = this.tasks.get(taskId);
+    const rec = this.#tasks.get(taskId);
     if (!rec) return undefined;
     const cloned = structuredClone(rec);
     delete (cloned as unknown as { _reportConsumed?: boolean })._reportConsumed;
@@ -402,7 +408,7 @@ export class OutcomeLedger {
 
   public listTasks(filter?: { state?: LedgerTaskState; ownerId?: string }): OutcomeTaskRecord[] {
     const out: OutcomeTaskRecord[] = [];
-    for (const rec of this.tasks.values()) {
+    for (const rec of this.#tasks.values()) {
       if (filter?.state && rec.state !== filter.state) continue;
       if (filter?.ownerId && rec.ownerId !== filter.ownerId) continue;
       const cloned = structuredClone(rec);
@@ -435,7 +441,7 @@ export class OutcomeLedger {
   }
 
   private requireTask(taskId: string): OutcomeTaskRecord {
-    const rec = this.tasks.get(taskId);
+    const rec = this.#tasks.get(taskId);
     if (!rec) throw new Error(`Unknown ledger task '${taskId}'`);
     return structuredClone(rec);
   }

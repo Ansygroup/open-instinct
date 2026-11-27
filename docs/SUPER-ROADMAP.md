@@ -14,7 +14,7 @@
 
 ---
 
-## Delivery Summary Across Rounds 1–4b
+## Delivery Summary Across Rounds 1–5
 
 | Round | Branch | Status | Delivered Packages & Capabilities |
 | :--- | :--- | :--- | :--- |
@@ -23,6 +23,7 @@
 | **Round 3** | `super/round-3` | **Done** | Global English-first pivot: `@open-instinct/language-ux` (7 locale packs, 174 tests) + `@open-instinct/arabic-ux` thin re-export; strict multilingual `ApprovalStore.matchReply` wiring in `core`; `@open-instinct/agent-orchestra` + ADR 0001 (32 tests); `@open-instinct/tool-runtime` skeleton & mock adapters (21 tests); `tools/check-architecture.mjs` + `ARCHITECTURE-RULES.md` + ADR 0002 (6 tests). |
 | **Round 4a** | `super/round-4a` | **Done** | Speed & parallelism (`@open-instinct/perf` + `bench/budgets.json` + `tools/check-bench.mjs`, 11 + 1 tests; 22x/80x hot-path speedup in `language-ux`); `@open-instinct/eval-harness` (replay, content-hash artifact store, significance-free A/B delta JSON/Markdown reports, 4 tests); `@open-instinct/voice-telephony` (strict-gated STT/TTS/VAD/telephony ports, `CallSession`, token-bound owner approval, caller ID, per-locale recording consent OFF by default, DNC, callee quiet hours, emergency & voice-payment blocks, redacted audit log, kill switch, fake-clock turn-taking & barge-in latency tests, 8 tests); `FakeDecisionModel` `TaskRouter` fallback & token-bound `PermissionBroker` in `@open-instinct/agent-orchestra` (36 tests total). |
 | **Round 4b** | `super/round-4b` | **Local implementation; fixtures only** | Autonomous-default owner policy, outcome ledger and verifier, trust and message controls, replay veto prediction and skill A/B, loopback catalog, and web-console skeleton. |
+| **Round 5** | `super/round-5` | **Local implementation; fixtures and loopback only** | Verified managed completion, durable journal and wakes, opt-in HTTP adapters, shadow eval, calibration, audited skill decisions and live read-only console data. |
 
 ---
 
@@ -120,12 +121,52 @@
 
 **Limits:** These are local building blocks, not evidence of end-to-end enforcement. The application must own wake polling, dispatch timing (including when to flush digests) and owner authentication. The verifier checks provided claims and evidence, not the truth or completeness of untagged prose; the low-level ledger close is still exposed. Registries, proposals and ledger are in memory. Skill replay scores supplied runs; the veto score is heuristic, not calibrated on real owners. The console is fixture-backed, with no live agent transport; the catalog is list-only with a placeholder token and was not socket-tested. The sandbox's Node 20 is below the upstream Node 22.19 minimum. No real calls, keys, tool actions, push, or deployment were involved.
 
-## Round 5 Plan
+## Round 5 Status (`super/round-5`)
 
-1. **Integrate lifecycle and policy first.** Add durable policy/ledger/audit storage, restart-safe wake processing, single-completion delivery and a mandatory verified completion path in the application. Bind authenticated owner decisions to the exact permission or skill proposal and rerun on the supported Node runtime.
-2. **Add real adapters behind the existing ports.** Start with isolated, read-only integrations and an observed console event feed. Contract-test timeouts, cancellation, redaction, idempotency and error handling before considering any write, command execution or telephony adapter. Verify MCP compatibility and production authentication separately from the placeholder fixture.
-3. **Integrate a real model in shadow mode.** Exercise real outputs against fake actions first; compare routing, provenance and advisory veto scores with the deterministic baseline. Keep promotion an explicit owner action.
-4. **Run a live eval on consented real tasks.** Begin with a small read-only cohort and matched baseline/candidate runs. Measure verified completion, false vetoes, incorrect provenance, p95 latency, cost, and follow-up delivery. Keep side-effecting adapters out of the cohort until the owner explicitly authorizes the next phase and the results support it.
+| Item | Result | Commit |
+| :--- | :--- | :--- |
+| 1 | Ledger-backed sequential, fan-out, and resumed runs gate completion through `OutcomeLedger`; low-level success writes are denied without an explicit per-task owner waiver. | `8a561a0` |
+| 2 | Single-writer, atomic JSONL transaction segments replay tasks, audits, and follow-up wakes. The wake scheduler catches up on restart; eval-harness blobs can persist with their existing SHA-256 references. | `e22bc47` |
+| 3 | Opt-in streaming OpenAI-compatible chat and JSON/base64 speech ports; telephony is a signing/provider interface only. Ordered registry checks health and attempts at most one alternative. | `3bef360` |
+| 4 | Parallel shadow observation records paired outputs, output equality, and latency/cost deltas through replay; only the primary response returns to the action path. | `89b836a` |
+| 5 | Chronological fit/evaluation, reliability bins, and Brier score. The owner's threshold applies to the calibrated score. Skill decisions are logged to the task ledger before state changes. | `22b2ff3` |
+| 6 | Ephemeral loopback socket tests cover REST/MCP catalog auth and exact authority/origin checks. Audited owner opt-in enables explicitly configured TLS beyond loopback. The console polls snapshots for timeline and inbox data. | `b8d570a` |
+| 7 | Repository-driven Node check, local instructions, final checklist/audit bypass tests, and measured roadmap. | This documentation commit |
+
+**Package-scoped results:** 94 tests passed: `owner-policy` 8, `outcome-ledger` 11, `agent-orchestra` 44, `eval-harness` 6, `http-adapters` 5, `regret-model` 5, `skill-lab` 3, `api-mcp` 5, `web-console` 7. Unchanged accepted baselines not rerun: `perf` 11, `language-ux` 174, `voice-telephony` 9, `tool-runtime` 23. Architecture passed across 29 packages, 189 source files and 161 workspace edges. See [Round 5 local checks](./ROUND-5-LOCAL-CHECKS.md) to rerun using a supported Node runtime.
+
+**Round 5 benchmark snapshot:** all 19 within budget. Measured on sandbox Node `20.20.2`, below the repository minimum of `22.19.0`. These are fixture timings, not provider latency or production disk performance.
+
+| Package / workload | Mean (ms) | p95 (ms) |
+| :--- | ---: | ---: |
+| `perf`: cache hit | 0.0016 | 0.0016 |
+| `perf`: 8 mock tasks, concurrency 4 | 0.3551 | 0.3967 |
+| `perf`: 256-token backpressure | 0.2313 | 0.6634 |
+| `language-ux`: detection | 0.0474 | 0.0730 |
+| `language-ux`: approval parsing | 0.0105 | 0.0154 |
+| `agent-orchestra`: event replay | 0.1682 | 0.1391 |
+| `agent-orchestra`: message admission | 0.0011 | 0.0018 |
+| `owner-policy`: 20 scoped rules | 0.0022 | 0.0028 |
+| `outcome-ledger`: verify/close | 0.0324 | 0.0531 |
+| `outcome-ledger`: journal append | 0.0260 | 0.0416 |
+| `outcome-ledger`: replay 20 segments | 0.2115 | 0.2519 |
+| `http-adapters`: parse 24 SSE deltas | 0.1379 | 0.1778 |
+| `eval-harness`: shadow pair with report | 0.1277 | 0.1516 |
+| `regret-model`: predict, 100 trained rows | 0.0058 | 0.0068 |
+| `regret-model`: calibrate 500 rows | 0.1210 | 0.1484 |
+| `skill-lab`: compare 10 paired runs | 0.1544 | 0.2069 |
+| `api-mcp`: list 20 fixtures | 0.0298 | 0.0461 |
+| `web-console`: render 20 agents | 0.0173 | 0.0197 |
+| `web-console`: refresh 20 agents from in-memory API | 0.1356 | 0.1955 |
+
+**Scope and risks:** The verifier checks the bound checklist and supplied evidence; it is not an independent factual auditor. Deployment must provide trusted collectors, checkpoints, and authenticated owner identity. The single-process journal is not a multiprocess database; wake delivery is at least once. Policy settings and skill state are not automatically restored from audit records. Calibration and shadow work used fixtures; neither the transport nor any deployed provider was tested outside loopback. Console snapshots are read-only, and browser asset hosting and non-loopback TLS interoperability remain unverified.
+
+## Round 6 Plan
+
+1. **Finish preflight on supported Node.** Test crash recovery on a target filesystem, expiry and owner authentication in the host control plane, data redaction, and the actual packaged console on loopback. Add explicit retention, backup, and recovery guidance for local journals.
+2. **Run a small, consented live evaluation.** Start with read-only tasks and shadow models, explicitly authorized by the owner. Measure verified task completion, Brier score and false veto rate, wake retries, latency, and cost against a fixture and primary baseline. Keep telephony and side-effecting adapters out of this cohort.
+3. **Package the local product.** Produce a versioned offline-capable distribution with a loopback launcher and a bundled console, then add a docs site with provider contracts, privacy notes, and a troubleshooting guide.
+4. **Add plugin skills.** Define versioned manifests and scope declarations. Evaluate candidates in replay, record authenticated owner decisions, and ship a rollback mechanism before enabling dynamic plugin installation.
 
 ---
 
@@ -170,3 +211,5 @@ All packages in this repository are authored from scratch in clean TypeScript (*
 | **MCP servers** | `https://github.com/modelcontextprotocol/servers` | NOASSERTION / not verified for reuse | **Ideas only:** local tool metadata discovery; no dependency or copied code. |
 
 License labels for the added references are Round 4b attribution notes, not clearance for reuse; recheck the license at an exact revision before adopting any code. No code was copied and none of these projects were added as dependencies.
+
+Round 5 adapter ideas only: [OpenAI Node SDK](https://github.com/openai/openai-node) (Apache-2.0; streaming transport shape) and [Temporal](https://github.com/temporalio/temporal) (MIT; bounded retries and durable wake semantics). No copied code or new external runtime dependencies.

@@ -278,7 +278,7 @@ export class OwnerPolicyStore {
   }
 
   public getAuditLog(): readonly OwnerPolicyAuditEntry[] {
-    return this.auditEntries;
+    return structuredClone(this.auditEntries);
   }
 
   public updateSettings(
@@ -318,6 +318,7 @@ export class OwnerPolicyStore {
       throw new Error("Invalid owner veto threshold");
     }
 
+    this.appendAudit(actor, "settings.updated", reason, patch as Record<string, unknown>);
     this.state = {
       ...this.state,
       voice: nextVoice,
@@ -332,7 +333,6 @@ export class OwnerPolicyStore {
       },
     };
 
-    this.appendAudit(actor, "settings.updated", reason, patch as Record<string, unknown>);
     return this.settings;
   }
 
@@ -342,18 +342,18 @@ export class OwnerPolicyStore {
     actor = "owner",
   ): void {
     if (effect === null) {
-      this.toolMap.delete(toolName);
       this.appendAudit(actor, "tool_override.cleared", `Cleared tool override for '${toolName}'`, {
         toolName,
       });
+      this.toolMap.delete(toolName);
     } else {
-      this.toolMap.set(toolName, effect);
       this.appendAudit(
         actor,
         "tool_override.set",
         `Set tool override '${toolName}' -> '${effect}'`,
         { toolName, effect },
       );
+      this.toolMap.set(toolName, effect);
     }
   }
 
@@ -363,21 +363,21 @@ export class OwnerPolicyStore {
     actor = "owner",
   ): void {
     if (effect === null) {
-      this.actionMap.delete(action);
       this.appendAudit(
         actor,
         "action_override.cleared",
         `Cleared action override for '${action}'`,
         { action },
       );
+      this.actionMap.delete(action);
     } else {
-      this.actionMap.set(action, effect);
       this.appendAudit(
         actor,
         "action_override.set",
         `Set action override '${action}' -> '${effect}'`,
         { action, effect },
       );
+      this.actionMap.set(action, effect);
     }
   }
 
@@ -407,7 +407,6 @@ export class OwnerPolicyStore {
       createdAtMs: now,
       ...(expiresAtMs !== undefined ? { expiresAtMs } : {}),
     };
-    this.rules.set(ruleId, rule);
     this.appendAudit(
       input.actor ?? "owner",
       "rule.added",
@@ -419,18 +418,19 @@ export class OwnerPolicyStore {
         expiresAtMs: rule.expiresAtMs ?? null,
       },
     );
+    this.rules.set(ruleId, rule);
     return structuredClone(rule);
   }
 
   public revokeRule(ruleId: string, reason = "Revoked by owner", actor = "owner"): boolean {
     const rule = this.rules.get(ruleId);
     if (!rule || rule.revokedAtMs !== undefined) return false;
-    rule.revokedAtMs = this.nowMs();
-    rule.revokedReason = reason;
     this.appendAudit(actor, "rule.revoked", `Revoked scoped rule '${ruleId}': ${reason}`, {
       ruleId,
       reason,
     });
+    rule.revokedAtMs = this.nowMs();
+    rule.revokedReason = reason;
     return true;
   }
 
