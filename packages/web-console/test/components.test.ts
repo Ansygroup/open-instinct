@@ -13,11 +13,11 @@ it("chat escapes markup and exposes a local form", () => {
   expect(result).toContain("data-chat");
 });
 it("graph and timeline show the relationship and ordered run events", () => {
-  expect(renderAgentGraph(fixture, "en")).toContain("lead → <strong>worker</strong> (waiting)");
-  expect(renderTimeline(fixture, "en")).toContain("<time>12:00</time> Draft reviewed");
+  expect(renderAgentGraph(fixture, "en")).toContain("<bdi>lead</bdi> → <bdi><strong>worker</strong></bdi> (<bdi>waiting</bdi>)");
+  expect(renderTimeline(fixture, "en")).toContain("<time><bdi>12:00</bdi></time> <bdi>Draft reviewed</bdi>");
 });
 it("why-trace and inbox render explanations and scoped action IDs", () => {
-  expect(renderMemory(fixture, "en")).toContain("<summary>Draft format</summary>Owner correction");
+  expect(renderMemory(fixture, "en")).toContain("<summary><bdi>Draft format</bdi></summary><bdi>Owner correction</bdi>");
   const result = renderInbox(fixture, "en");
   expect(result).toContain('data-action="approve" data-id="a&quot;"');
   expect(result).toContain('data-action="reject"');
@@ -51,6 +51,23 @@ it("puts the approval inbox first, isolates mixed-direction labels and names eac
   expect(result).toContain("<bdi>مراجعة &lt;draft&gt;</bdi>");
   expect(result).toContain('aria-label="Approve: مراجعة &lt;draft&gt;"');
   expect(renderConsole({ ...fixture, readOnly: true })).toContain("Read-only view");
+});
+
+it("isolates mixed-direction text in every owner-visible user-content panel", () => {
+  const rtl: ConsoleState = {
+    chat: [{ speaker: "المالك", text: "Keep English item 42" }],
+    agents: [{ id: "عامل", parentId: "root", state: "متوقف" }],
+    timeline: [{ at: "١٢:٣٠", event: "تمت المراجعة" }],
+    memory: [{ note: "تفضيل", why: "Use English dates" }],
+    approvals: [{ id: "a", label: "مراجعة draft" }], permissions: [{ id: "p", label: "صلاحية read" }],
+  };
+  const rendered = renderConsole(rtl);
+  expect(renderChat(rtl, "en")).toContain("<bdi><strong>المالك</strong></bdi>: <bdi>Keep English item 42</bdi>");
+  expect(renderAgentGraph(rtl, "en")).toContain("<bdi>root</bdi> → <bdi><strong>عامل</strong></bdi> (<bdi>متوقف</bdi>)");
+  expect(renderTimeline(rtl, "en")).toContain("<time><bdi>١٢:٣٠</bdi></time> <bdi>تمت المراجعة</bdi>");
+  expect(renderMemory(rtl, "en")).toContain("<summary><bdi>تفضيل</bdi></summary><bdi>Use English dates</bdi>");
+  expect(rendered).toContain("<bdi>مراجعة draft</bdi>");
+  expect(rendered).toContain("<bdi>صلاحية read</bdi>");
 });
 
 it("distinguishes connecting, truly empty and stale snapshots without stale decision controls", () => {

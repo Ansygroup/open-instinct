@@ -52,6 +52,23 @@ it("mounts the console, dispatches fixture form and promotion, displays live upd
   } finally { vi.unstubAllGlobals(); }
 });
 
+it("restores focus to the send control after a poll repaint", () => {
+  const root = new RootShim();
+  const focused = Object.assign(new ElementShim(), { matches: (selector: string) => selector === "[data-chat-send]" });
+  const replacement = Object.assign(new ElementShim(), { focus: vi.fn() });
+  const ownerDocument = { activeElement: focused };
+  const enhanced = Object.assign(root, { ownerDocument, contains: () => true,
+    querySelector: (selector: string) => selector === "[data-chat-send]" ? replacement : null });
+  let update!: (snapshot: ConsoleState) => void;
+  const stop = mountConsole(enhanced as unknown as HTMLElement, { snapshot: () => ({ ...state, readOnly: false }),
+    subscribe: fn => { update = fn; return () => {}; }, dispatch() {} });
+  try {
+    replacement.focus.mockClear();
+    update({ ...state, readOnly: false });
+    expect(replacement.focus).toHaveBeenCalledWith({ preventScroll: true });
+  } finally { stop(); }
+});
+
 it("restores the same focused decision after repaint, then uses the inbox heading if it disappears", () => {
   const root = new RootShim();
   const existing = new ElementShim(); existing.dataset = { action: "approve", id: "review-fixture", targetType: "skill" };

@@ -19,25 +19,25 @@ const rows = <T>(data: readonly T[], row: (item: T) => string, empty: string) =>
 
 export function renderChat(state: ConsoleState, locale: Locale) {
   const t = copy[locale];
-  return section(t.chat, rows(state.chat, m => `<strong>${html(m.speaker)}</strong>: ${html(m.text)}`, t.empty) +
-    (state.readOnly ? "" : `<form data-chat><label>${t.chat} <input name="message" required maxlength="4000"></label><button>${t.send}</button></form>`));
+  return section(t.chat, rows(state.chat, m => `<bdi><strong>${html(m.speaker)}</strong></bdi>: <bdi>${html(m.text)}</bdi>`, t.empty) +
+    (state.readOnly ? "" : `<form data-chat><label>${t.chat} <input name="message" required maxlength="4000"></label><button type="submit" data-chat-send>${t.send}</button></form>`));
 }
 export function renderAgentGraph(state: ConsoleState, locale: Locale) {
   return section(copy[locale].agents, rows(state.agents, a =>
-    `${a.parentId ? `${html(a.parentId)} → ` : ""}<strong>${html(a.id)}</strong> (${html(a.state)})`, copy[locale].empty));
+    `${a.parentId ? `<bdi>${html(a.parentId)}</bdi> → ` : ""}<bdi><strong>${html(a.id)}</strong></bdi> (<bdi>${html(a.state)}</bdi>)`, copy[locale].empty));
 }
 export function renderTimeline(state: ConsoleState, locale: Locale) {
-  return section(copy[locale].timeline, state.timeline.length ? `<ol>${state.timeline.map(e => `<li><time>${html(e.at)}</time> ${html(e.event)}</li>`).join("")}</ol>` : `<p>${copy[locale].empty}</p>`);
+  return section(copy[locale].timeline, state.timeline.length ? `<ol>${state.timeline.map(e => `<li><time><bdi>${html(e.at)}</bdi></time> <bdi>${html(e.event)}</bdi></li>`).join("")}</ol>` : `<p>${copy[locale].empty}</p>`);
 }
 export function renderMemory(state: ConsoleState, locale: Locale) {
-  return section(copy[locale].memory, rows(state.memory, m => `<details><summary>${html(m.note)}</summary>${html(m.why)}</details>`, copy[locale].empty));
+  return section(copy[locale].memory, rows(state.memory, m => `<details><summary><bdi>${html(m.note)}</bdi></summary><bdi>${html(m.why)}</bdi></details>`, copy[locale].empty));
 }
 export function renderInbox(state: ConsoleState, locale: Locale) {
   const t = copy[locale];
   const button = (kind: "approve" | "reject" | "revoke", id: string, label: string, type: "approval" | "skill" = "approval") => {
     if (state.connection === "unavailable" || (state.readOnly && (!state.ownerActions || kind === "revoke"))) return "";
     const verb = type === "skill" && kind === "approve" ? (locale === "en" ? "Promote" : "Promover") : t[kind];
-    return ` <button type="button" data-action="${kind}" data-id="${html(id)}" data-target-type="${type === "skill" ? "skill" : "approval"}" aria-label="${html(`${verb}: ${label}`)}">${verb}</button>`;
+    return ` <button type="button" dir="auto" data-action="${kind}" data-id="${html(id)}" data-target-type="${type === "skill" ? "skill" : "approval"}" aria-label="${html(`${verb}: ${label}`)}">${verb}</button>`;
   };
   const hint = state.readOnly && !state.ownerActions ? `<p>${t.readOnly}</p>` : "";
   return section(t.approvals, hint + rows(state.approvals, a => `<bdi>${html(a.label)}</bdi>` + button("approve", a.id, a.label, a.targetType) + button("reject", a.id, a.label, a.targetType), t.noApprovals), true) +
@@ -75,6 +75,7 @@ export function mountConsole(root: HTMLElement, port: ConsolePort, initialLocale
       next ??= root.querySelector<HTMLElement>("[data-inbox-heading]");
     } else if (focused.matches("[data-locale]")) next = root.querySelector<HTMLElement>("[data-locale]");
     else if (focused.matches(inputSelector)) next = input;
+    else if (focused.matches("[data-chat-send]")) next = root.querySelector<HTMLElement>("[data-chat-send]");
     next?.focus({ preventScroll: true });
     if (input && next === input && selection?.[0] != null && selection[1] != null) input.setSelectionRange(selection[0], selection[1]);
   };
