@@ -13,7 +13,8 @@ git status --short
 mkdir -p exports
 git bundle create exports/open-instinct-super-rounds.bundle \
   super/round-1 super/round-2 super/round-3 super/round-4a super/round-4b \
-  super/round-5 super/round-6 super/round-7 super/round-8 super/round-9 super/round-10
+  super/round-5 super/round-6 super/round-7 super/round-8 super/round-9 super/round-10 \
+  ^2e5e71b72622d1262e212da7deb0e785bd95facd
 git bundle verify exports/open-instinct-super-rounds.bundle
 git archive --format=tar.gz --prefix=open-instinct/ super/round-10 > exports/open-instinct-super-round-10.tar.gz
 (cd exports && sha256sum open-instinct-super-rounds.bundle open-instinct-super-round-10.tar.gz > CHECKSUMS.txt)
