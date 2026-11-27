@@ -2,7 +2,7 @@
   "name": "@open-instinct/memory-evolve",
   "version": "0.1.0",
   "description": "Self-improving bilingual memory store with confidence, decay, deduplication, and user-correction precedence",
-  "license": "MIT",
+  "license": "UNLICENSED",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -12,7 +12,7 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist", "README.md"],
+  "files": ["dist", "README.md", "NOTICE"],
   "engines": {
     "node": ">=20.0.0"
   },
