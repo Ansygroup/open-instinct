@@ -38,6 +38,7 @@ import { startFixtureServer } from "../packages/super-cli/dist/index.js";
 
 import { createCatalog, MockCatalogTransport, OwnerDecisionService, PLACEHOLDER_BEARER, PLACEHOLDER_OWNER_TOKEN } from "../packages/api-mcp/dist/index.js";
 import { ToolCatalog } from "../packages/tool-catalog/dist/index.js";
+import { MemoryStore, recallPlainMemory, serializePlainMemory } from "../packages/memory-evolve/dist/index.js";
 import { createBrowserInspectTool, createDocsLookupTool, createUiAssertTool, InMemoryDocsIndex, MockBrowserAdapter } from "../packages/tool-runtime/dist/index.js";
 import { ApiConsolePort, renderConsole } from "../packages/web-console/dist/index.js";
 
@@ -335,6 +336,17 @@ export async function runCoreBenchSuite(bench = new MicroBench({ iterations: 80,
   const assertions = Array.from({ length: 20 }, (_, i) => ({ role: "button", name: `Fixture button ${80 + i}`, enabled: true }));
   bench.add("toolRuntime.browserInspect.100_elements", () => browserInspect.execute({ query: "fixture", limit: 50 }, toolContext));
   bench.add("toolRuntime.uiAssert.20x100", () => uiAssert.execute({ assertions }, toolContext));
+
+  const memoryNow = new Date("2026-11-27T10:00:00.000Z");
+  const memoryStore = new MemoryStore({ now: () => memoryNow });
+  for (let i = 0; i < 100; i++) memoryStore.add({ category: "preference", key: `fixture_${i}`, value: `Prefers window seat for local fixture ${i}`,
+    source: "owner_explicit", now: memoryNow });
+  const memoryPlainText = serializePlainMemory({ version: 1, savedAt: memoryNow.toISOString(), facts: memoryStore.listAll(true, memoryNow) });
+  bench.add("memoryEvolve.plainRecall.100_facts", () => {
+    const recalled = recallPlainMemory(memoryPlainText, "window seat", { now: memoryNow, limit: 10 });
+    if (recalled.length !== 10) throw new Error("plain memory recall fixture mismatch");
+    return recalled;
+  });
 
   const agents = Array.from({ length: 20 }, (_, i) => ({ id: `worker-${i}`, state: "waiting", parentId: "lead" }));
   const view = { chat: [], agents, timeline: [], memory: [], approvals: [], permissions: [] };

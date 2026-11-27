@@ -24,6 +24,17 @@ export {
 } from "./persistence.js";
 
 export {
+  exportPlainMemoryFile,
+  loadPlainMemoryFile,
+  parsePlainMemory,
+  recallPlainMemory,
+  recallPlainMemoryFile,
+  serializePlainMemory,
+  type PlainMemoryExportResult,
+  type PlainMemoryRecallOptions,
+} from "./plain-file.js";
+
+export {
   clipExcerpt,
   computeEffectiveConfidence,
   computeNeedsReverify,

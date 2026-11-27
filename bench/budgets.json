@@ -65,6 +65,10 @@
       "maxMeanMs": 2.0,
       "maxP95Ms": 6.0
     },
+    "memoryEvolve.plainRecall.100_facts": {
+      "maxMeanMs": 10.0,
+      "maxP95Ms": 25.0
+    },
     "webConsole.render.20_agents": {
       "maxMeanMs": 0.15,
       "maxP95Ms": 0.4
