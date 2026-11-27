@@ -69,6 +69,9 @@ importers:
 
   packages/api-mcp:
     dependencies:
+      '@open-instinct/finance-fixtures':
+        specifier: workspace:*
+        version: link:../finance-fixtures
       '@open-instinct/outcome-ledger':
         specifier: workspace:*
         version: link:../outcome-ledger
@@ -306,6 +309,9 @@ importers:
 
   packages/flows:
     dependencies:
+      '@open-instinct/finance-fixtures':
+        specifier: workspace:*
+        version: link:../finance-fixtures
       '@open-instinct/tool-catalog':
         specifier: workspace:*
         version: link:../tool-catalog
