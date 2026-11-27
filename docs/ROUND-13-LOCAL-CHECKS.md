@@ -25,7 +25,7 @@ The repository-wide `pnpm run typecheck` was attempted twice and was killed by t
 
 ## Browser, keyboard and accessibility
 
-`tools/check-console-browser.mjs` ran against the local fixture launcher in Chromium, with axe-core. It found zero violations across WCAG 2.0, 2.1 and 2.2 A/AA plus best-practice rules in all four combinations: desktop LTR, desktop RTL, mobile LTR and mobile RTL. All 21 keyboard targets were visited. The run also exercised skip navigation, flow validation and fake dry-run feedback, stable disclosure state and focus restoration after a console snapshot update, and generated eight screenshots. Browser page errors: none.
+`tools/check-console-browser.mjs` ran against the local fixture launcher in Chromium, with axe-core. It found zero violations for the configured axe tags `wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa` and `best-practice` in all four combinations: desktop LTR, desktop RTL, mobile LTR and mobile RTL. All 21 keyboard targets were visited. The run also exercised skip navigation, flow validation and fake dry-run feedback, stable disclosure state and focus restoration after a console snapshot update, and generated eight screenshots. Browser page errors: none.
 
 Screenshots:
 
