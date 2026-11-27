@@ -1,6 +1,7 @@
 // Copyright (c) the project owner
 export type Locale = "en" | "es";
-import type { ConsoleSnapshot } from "@open-instinct/api-mcp";
+import type { ConsoleSnapshot, ConsoleTraceSpan } from "@open-instinct/api-mcp";
+export type ConsoleTraceNode = ConsoleTraceSpan;
 export type ConsoleState = ConsoleSnapshot & { readonly readOnly?: boolean; readonly ownerActions?: boolean; readonly connection?: "connecting" | "current" | "unavailable" };
 export type ConsoleAction = { kind: "chat"; text: string } |
   { kind: "approve" | "reject" | "revoke"; id: string; targetType?: "approval" | "skill" };
@@ -10,8 +11,8 @@ export interface ConsolePort {
   dispatch(action: ConsoleAction): void | Promise<void>;
 }
 const copy = {
-  en: { chat: "Chat", agents: "Live agent graph", timeline: "Run timeline", memory: "Memory why-trace", approvals: "Approvals", permissions: "Permissions", send: "Send", approve: "Approve", reject: "Reject", revoke: "Revoke", locale: "Language", error: "Action did not complete.", empty: "No records to show.", noApprovals: "No pending approvals.", readOnly: "Read-only view. Connect with an owner token to act.", connecting: "Connecting to the fixture API…", current: "Fixture API connected.", unavailable: "Could not refresh the fixture API. Check the connection and catalog token. Any displayed data may be stale." },
-  es: { chat: "Conversación", agents: "Grafo de agentes en vivo", timeline: "Cronología", memory: "Razón del recuerdo", approvals: "Aprobaciones", permissions: "Permisos", send: "Enviar", approve: "Aprobar", reject: "Rechazar", revoke: "Revocar", locale: "Idioma", error: "No se completó la acción.", empty: "No hay registros.", noApprovals: "No hay aprobaciones pendientes.", readOnly: "Vista de solo lectura. Conéctate con un token de propietario para actuar.", connecting: "Conectando con la API de prueba…", current: "API de prueba conectada.", unavailable: "No se pudo actualizar la API de prueba. Comprueba la conexión y el token. Los datos mostrados pueden estar desactualizados." },
+  en: { chat: "Chat", agents: "Live agent graph", timeline: "Run timeline", trace: "Replayable run trace", noSpans: "No span records to show.", truncatedTrace: "Trace display capped for safety.", memory: "Memory why-trace", approvals: "Approvals", permissions: "Permissions", send: "Send", approve: "Approve", reject: "Reject", revoke: "Revoke", locale: "Language", error: "Action did not complete.", empty: "No records to show.", noApprovals: "No pending approvals.", readOnly: "Read-only view. Connect with an owner token to act.", connecting: "Connecting to the fixture API…", current: "Fixture API connected.", unavailable: "Could not refresh the fixture API. Check the connection and catalog token. Any displayed data may be stale." },
+  es: { chat: "Conversación", agents: "Grafo de agentes en vivo", timeline: "Cronología", trace: "Traza de ejecución reproducible", noSpans: "No hay registros de intervalos.", truncatedTrace: "La vista de la traza se limitó por seguridad.", memory: "Razón del recuerdo", approvals: "Aprobaciones", permissions: "Permisos", send: "Enviar", approve: "Aprobar", reject: "Rechazar", revoke: "Revocar", locale: "Idioma", error: "No se completó la acción.", empty: "No hay registros.", noApprovals: "No hay aprobaciones pendientes.", readOnly: "Vista de solo lectura. Conéctate con un token de propietario para actuar.", connecting: "Conectando con la API de prueba…", current: "API de prueba conectada.", unavailable: "No se pudo actualizar la API de prueba. Comprueba la conexión y el token. Los datos mostrados pueden estar desactualizados." },
 } as const;
 const html = (value: string) => value.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 const section = (name: string, body: string, inbox = false) => `<section aria-label="${html(name)}"><h2${inbox ? ' data-inbox-heading tabindex="-1"' : ""}>${html(name)}</h2>${body}</section>`;
@@ -43,12 +44,15 @@ export function renderInbox(state: ConsoleState, locale: Locale) {
   return section(t.approvals, hint + rows(state.approvals, a => `<bdi>${html(a.label)}</bdi>` + button("approve", a.id, a.label, a.targetType) + button("reject", a.id, a.label, a.targetType), t.noApprovals), true) +
     section(t.permissions, rows(state.permissions, p => `<bdi>${html(p.label)}</bdi>` + button("revoke", p.id, p.label), t.empty));
 }
+export { renderTracePanel } from "./trace-panel.js";
+import { renderTracePanel } from "./trace-panel.js";
+
 export function renderConsole(state: ConsoleState, locale: Locale = "en", actionFailed = false) {
   const t = copy[locale];
   return `<div lang="${locale}" class="console-panels"><label>${t.locale} <select data-locale><option value="en"${locale === "en" ? " selected" : ""}>English</option><option value="es"${locale === "es" ? " selected" : ""}>Español</option></select></label>` +
     `<p role="status" data-connection>${state.connection ? t[state.connection] : ""}</p><p role="status" data-status>${actionFailed ? t.error : ""}</p>` +
-    (state.connection === "connecting" || (state.connection === "unavailable" && !state.chat.length && !state.agents.length && !state.timeline.length && !state.memory.length && !state.approvals.length && !state.permissions.length)
-      ? "" : renderInbox(state, locale) + renderTimeline(state, locale) + renderAgentGraph(state, locale) + renderChat(state, locale) + renderMemory(state, locale)) + "</div>";
+    (state.connection === "connecting" || (state.connection === "unavailable" && !state.chat.length && !state.agents.length && !state.timeline.length && !state.memory.length && !state.approvals.length && !state.permissions.length && !state.traceTree?.length)
+      ? "" : renderInbox(state, locale) + renderTimeline(state, locale) + renderTracePanel(state, locale) + renderAgentGraph(state, locale) + renderChat(state, locale) + renderMemory(state, locale)) + "</div>";
 }
 
 /** Mounting needs an explicit port; no fetch, WebSocket, or credential handling. */

@@ -1,18 +1,63 @@
 // Copyright (c) the project owner
-import type { ConsoleAction, ConsolePort, ConsoleState } from "./index.js";
+import type { ConsoleAction, ConsolePort, ConsoleState, ConsoleTraceNode } from "./index.js";
 
 type Observer = (state: ConsoleState) => void;
 const empty: ConsoleState = { chat: [], agents: [], timeline: [], memory: [], approvals: [], permissions: [], readOnly: true, connection: "connecting" };
+const TRACE_KINDS = new Set(["run", "agent", "model", "tool", "guardrail", "fanout", "branch"]);
+const TRACE_STATUSES = new Set(["running", "ok", "error", "cancelled"]);
+const TRACE_FIELDS = new Set(["spanId", "parentSpanId", "name", "kind", "branchId", "agentId", "startMs", "endMs", "durationMs", "status", "children", "attributes"]);
+function traceString(value: unknown, maxLength: number): value is string {
+  return typeof value === "string" && value.trim().length > 0 && value.length <= maxLength;
+}
+function parseTraceTree(value: unknown): readonly ConsoleTraceNode[] | undefined {
+  if (value === undefined) return undefined;
+  let count = 0;
+  const ids = new Set<string>();
+  const walk = (nodes: unknown, depth: number, expectedParent?: string): ConsoleTraceNode[] => {
+    if (!Array.isArray(nodes) || nodes.length > 2_000 || depth > 64) throw new Error("Invalid console snapshot");
+    return nodes.map(raw => {
+      count++;
+      if (count > 2_000 || !raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Invalid console snapshot");
+      const row = raw as Record<string, unknown>;
+      if (Object.keys(row).some(key => !TRACE_FIELDS.has(key)) || !traceString(row.spanId, 200) || ids.has(row.spanId) ||
+          !traceString(row.name, 500) || typeof row.kind !== "string" || !TRACE_KINDS.has(row.kind) ||
+          typeof row.status !== "string" || !TRACE_STATUSES.has(row.status) ||
+          typeof row.startMs !== "number" || !Number.isFinite(row.startMs) || row.startMs < 0 || !Array.isArray(row.children)) {
+        throw new Error("Invalid console snapshot");
+      }
+      ids.add(row.spanId);
+      if (expectedParent !== undefined && row.parentSpanId !== undefined && row.parentSpanId !== expectedParent) throw new Error("Invalid console snapshot");
+      if (row.parentSpanId !== undefined && !traceString(row.parentSpanId, 200)) throw new Error("Invalid console snapshot");
+      if (row.branchId !== undefined && !traceString(row.branchId, 200)) throw new Error("Invalid console snapshot");
+      if (row.agentId !== undefined && !traceString(row.agentId, 200)) throw new Error("Invalid console snapshot");
+      if (row.endMs !== undefined && (typeof row.endMs !== "number" || !Number.isFinite(row.endMs) || row.endMs < row.startMs)) throw new Error("Invalid console snapshot");
+      if (row.durationMs !== undefined && (typeof row.durationMs !== "number" || !Number.isFinite(row.durationMs) || row.durationMs < 0)) throw new Error("Invalid console snapshot");
+      const children = walk(row.children, depth + 1, row.spanId);
+      return {
+        spanId: row.spanId, name: row.name, kind: row.kind as ConsoleTraceNode["kind"], status: row.status as ConsoleTraceNode["status"],
+        startMs: row.startMs,
+        ...(row.parentSpanId === undefined ? {} : { parentSpanId: row.parentSpanId as string }),
+        ...(row.branchId === undefined ? {} : { branchId: row.branchId as string }),
+        ...(row.agentId === undefined ? {} : { agentId: row.agentId as string }),
+        ...(row.endMs === undefined ? {} : { endMs: row.endMs as number }),
+        ...(row.durationMs === undefined ? {} : { durationMs: row.durationMs as number }),
+        children: Object.freeze(children),
+      };
+    });
+  };
+  return Object.freeze(walk(value, 0));
+}
 function parseSnapshot(value: unknown): ConsoleState {
-  if (!value || typeof value !== "object") throw new Error("Invalid console snapshot");
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid console snapshot");
   const snapshot = value as Record<string, unknown>;
   const keys = { chat: ["speaker", "text"], agents: ["id", "state"], timeline: ["at", "event"], memory: ["note", "why"], approvals: ["id", "label"], permissions: ["id", "label"] };
   for (const [key, fields] of Object.entries(keys)) {
     const items = snapshot[key];
-    if (!Array.isArray(items) || items.length > 5_000 || !items.every(row => row && fields.every(field => typeof row[field] === "string") &&
+    if (!Array.isArray(items) || items.length > 5_000 || !items.every(row => row && typeof row === "object" && fields.every(field => typeof row[field] === "string") &&
         (key !== "agents" || row.parentId === undefined || typeof row.parentId === "string"))) throw new Error("Invalid console snapshot");
   }
-  return { ...(value as ConsoleState), readOnly: true };
+  const traceTree = parseTraceTree(snapshot.traceTree);
+  return { ...(value as ConsoleState), ...(traceTree === undefined ? {} : { traceTree }), readOnly: true };
 }
 
 /** Read-only live snapshot port. Prefer same-origin URLs in browser; no auth token is persisted. */

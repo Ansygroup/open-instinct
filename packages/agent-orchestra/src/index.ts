@@ -85,6 +85,14 @@ export {
 } from "./message-and-resilience.js";
 
 export {
+  buildSpanTree,
+  replayTraceBundle,
+  serializeTraceBundle,
+  type ReplayedTraceBundle,
+  type TraceSpanNode,
+} from "./trace-tree.js";
+
+export {
   OrchestraEngine,
   type OrchestraEngineConfig,
   type OrchestraRunResult,

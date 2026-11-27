@@ -29,6 +29,19 @@ it("polls the loopback API and renders live timeline and both inbox sections wit
     } finally { unsubscribe(); }
   } finally { await new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); }); }
 });
+it("validates a replayed span tree from the snapshot before exposing it to the console", async () => {
+  const tree = [{ spanId: "run", name: "Fixture run", kind: "run", startMs: 0, endMs: 10, durationMs: 10, status: "ok",
+    children: [{ spanId: "tool", parentSpanId: "run", name: "lookup", kind: "tool", startMs: 2, endMs: 5, durationMs: 3, status: "ok", children: [] }] }];
+  const port = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async () => Response.json({ ...fixture, traceTree: tree }) });
+  await port.refresh();
+  expect(port.snapshot().traceTree?.[0]?.children[0]?.spanId).toBe("tool");
+  expect(renderConsole(port.snapshot())).toContain("Fixture run");
+
+  const malformed = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async () => Response.json({ ...fixture, traceTree: [{ ...tree[0], kind: '\"><img src=x>' }] }) });
+  await expect(malformed.refresh()).rejects.toThrow(/Invalid console snapshot/);
+  expect(malformed.snapshot().traceTree).toBeUndefined();
+});
+
 it("rejects malformed fixture payloads without replacing the last snapshot", async () => {
   const port = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async () => Response.json({ ...fixture, timeline: [null] }) });
   await expect(port.refresh()).rejects.toThrow(/Invalid console snapshot/);

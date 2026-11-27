@@ -14,6 +14,19 @@ export const PLACEHOLDER_BEARER = "LOCAL_TEST_TOKEN_PLACEHOLDER";
 const MAX_BODY = 32 * 1024;
 const PROTOCOL = "2025-03-26";
 export interface ToolInfo { readonly name: string; readonly description: string; readonly inputSchema: { readonly type: "object"; readonly properties?: Record<string, unknown> } }
+export interface ConsoleTraceSpan {
+  readonly spanId: string;
+  readonly parentSpanId?: string;
+  readonly name: string;
+  readonly kind: "run" | "agent" | "model" | "tool" | "guardrail" | "fanout" | "branch";
+  readonly branchId?: string;
+  readonly agentId?: string;
+  readonly startMs: number;
+  readonly endMs?: number;
+  readonly durationMs?: number;
+  readonly status: "running" | "ok" | "error" | "cancelled";
+  readonly children: readonly ConsoleTraceSpan[];
+}
 export interface ConsoleSnapshot {
   readonly chat: readonly { speaker: string; text: string }[];
   readonly agents: readonly { id: string; state: string; parentId?: string }[];
@@ -21,6 +34,7 @@ export interface ConsoleSnapshot {
   readonly memory: readonly { note: string; why: string }[];
   readonly approvals: readonly { id: string; label: string; targetType?: "approval" | "skill" }[];
   readonly permissions: readonly { id: string; label: string }[];
+  readonly traceTree?: readonly ConsoleTraceSpan[];
 }
 export interface CatalogOptions {
   snapshot?: () => ConsoleSnapshot;

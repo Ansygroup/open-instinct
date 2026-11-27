@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type ConsoleState, MockConsolePort, renderAgentGraph, renderChat, renderConsole, renderInbox, renderMemory, renderTimeline } from "../src/index.js";
+import { type ConsoleState, MockConsolePort, renderAgentGraph, renderChat, renderConsole, renderInbox, renderMemory, renderTimeline, renderTracePanel } from "../src/index.js";
 
 const fixture: ConsoleState = {
   chat: [{ speaker: "Owner", text: "<img src=x>" }], agents: [{ id: "worker", parentId: "lead", state: "waiting" }],
@@ -29,6 +29,20 @@ it("locale switcher renders translated labels and selection", () => {
   expect(result).toContain("Permisos");
   expect(result).toContain('lang="es"');
 });
+it("renders replayed trace spans as an escaped nested console panel", () => {
+  const traceTree = [{ spanId: "run", name: "Run <fixture>", kind: "run" as const, startMs: 0, endMs: 20, durationMs: 20, status: "ok" as const,
+    children: [{ spanId: "tool", parentSpanId: "run", name: "docs.lookup", kind: "tool" as const, startMs: 4, endMs: 8, durationMs: 4, status: "ok" as const, children: [] }] }];
+  const rendered = renderTracePanel({ ...fixture, traceTree }, "en");
+  expect(rendered).toContain("Run &lt;fixture&gt;");
+  expect(rendered).toContain("docs.lookup");
+  expect(rendered).toContain("data-span-id=\"tool\"");
+  expect(rendered).toContain("20 ms");
+  expect(rendered).not.toContain("<fixture>");
+  const hostile = renderTracePanel({ traceTree: [{ ...traceTree[0]!, kind: 'tool\" onmouseover=\"<x>' } as unknown as (typeof traceTree)[number]] });
+  expect(hostile).not.toContain('onmouseover="<x>');
+  expect(hostile).toContain("&lt;x&gt;");
+});
+
 it("fixture port pushes graph changes and logs local inbox actions; unsubscribe stops updates", () => {
   const port = new MockConsolePort(fixture);
   const seen: ConsoleState[] = [];
