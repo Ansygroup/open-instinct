@@ -1,6 +1,6 @@
 # Open Instinct Super: what you can try today
 
-Open Instinct Super is a local workbench for running and reviewing assistant tasks. It can show what a task did, record its result and evidence, and ask the owner to decide when a rule calls for it. The packaged demo uses made-up tasks and responses. It does not contact a model, make a phone call, or connect an account. Round 10 adds local metadata-only tool discovery, fixture-backed quality tools and skills, deterministic plain-file memory export/recall, replayable trace bundles with a read-only console panel, and fake-only voice-provider swaps. The wider repository includes upstream integrations; their presence does not mean the demo uses them or that this round verified them.
+Open Instinct Super is a local workbench for running and reviewing assistant tasks. It can show what a task did, record its result and evidence, and ask the owner to decide when a rule calls for it. The packaged demo uses made-up tasks and responses: it does not contact a model, make a phone call, or connect an account. Earlier rounds added metadata-only tool discovery, fixture-backed quality tools and skills, deterministic plain-file memory export/recall, replayable trace bundles and fake-only voice-provider swaps. **Round 13** brings a bounded, read-only outcome-ledger projection and replayed traces into the local console, adds a validated flow editor with fake-channel dry runs, and checks the packaged fixture UI in Chromium at desktop/mobile sizes in English LTR and Arabic RTL. The wider repository includes upstream integrations; their presence does not mean the demo uses them or that this round verified them.
 
 ## How it fits together
 
@@ -24,16 +24,18 @@ The owner can watch a task in the console and review a pending decision. Optiona
 | Plugin publisher checks | Yes | Temporary signing keys; tests for altered files, old versions and revoked keys | None |
 | Live-evaluation safeguards | Local controls only | Consent, redaction, stop rules and withdrawal with made-up data | None |
 | Retrying an external action without duplicating it | Reference receiver only | Local receiver: lost reply, retry, restart and conflicting payload | None |
-| Packaged console | Yes | Local API and simulated page events; no browser run or screenshots | None |
+| Packaged console | Yes | Local fixture API plus Chromium checks at desktop/mobile widths in English LTR and Arabic RTL; axe, keyboard navigation, validation, interactions and screenshots | None; no live providers or accounts |
+| Outcome ledger and trace review | Yes | Bounded read-only fixture projection, redacted fields and validated replayed trace tree in the console | None; no live agent-to-console feed |
+| Flow editor | Yes | Validated keyword/action fields and deterministic dry runs through fake in-memory channel/action ports; Chromium interaction check | None; edits are not persisted and real actions are not run |
 | Journal failure and recovery | Yes | Temporary directories, simulated disk-full and a recovery drill on a copy | None |
 | Model, speech and phone integrations | Opt-in model/speech adapter contracts and a phone-provider interface | Fake model/speech responses and simulated calls only | None |
-| Tool catalog and quality tools | Metadata-only catalog; docs lookup, browser inspection and UI assertions | Fixture documents and fake browser; no real browser/network | None |
+| Tool catalog and quality tools | Metadata-only catalog; docs lookup, browser inspection and UI assertions | Fixture documents and fake browser for tool tests; Chromium console audit used local assets only | None |
 | Versioned plugin skills | Five inert sample skills and authoring guide | Local fixture loading and package tests | None |
 | Plain-file memory | Stable Markdown export, checksum verification and deterministic read-only recall | Temporary files, corruption/symlink tests and package-scoped checks | None |
 | Replayable trace bundles | Canonical checksummed event bundle, deterministic span tree and console panel | Local event fixtures, tamper/shape tests and escaping checks | No live agent-to-console trace feed |
 | Voice provider swap | Atomic STT/TTS pair selection at a turn boundary | Fake adapters and fake clock only; no external calls | None |
 
-Start with the [quickstart](QUICKSTART.md). The [Round 7 local checks](ROUND-7-LOCAL-CHECKS.md) explain the earlier owner browser script and journal drill; [AUDIT.md](../AUDIT.md) records Round 10 scope and limitations. Round 10 package-scoped runs include `agent-orchestra` 49/49, `api-mcp` 7/7, `http-adapters` 9/9, `memory-evolve` 44/44, `plugin-skills` 7/7, `tool-catalog` 4/4, `tool-runtime` 26/26, `voice-telephony` 10/10, and `web-console` 17/17; latest `node tools/check-bench.mjs` passed all 42 metrics. The one full-suite run on unsupported Node 20.20.2 reported 1,569/1,571 tests passed, 1 failed, 1 pending; 439/448 suites passed; 2/31 package commands failed. It was not rerun. The strict gate requires Node 22.19 or later, and there is still no real-browser evidence.
+Start with the [quickstart](QUICKSTART.md). The [Round 7 local checks](ROUND-7-LOCAL-CHECKS.md) explain the earlier owner browser script and journal drill; [Round 13 local checks](ROUND-13-LOCAL-CHECKS.md) record current build, root-suite, browser and accessibility evidence; [AUDIT.md](../AUDIT.md) tracks findings and remaining limitations. On Node 22.19.0, the Round 13 root workspace suite passed twice with identical aggregates: 1,666/1,667 tests passed, 0 failed, 1 pending (`inkbox`), 475/475 suites passed and 0/34 package commands failed. Focused builds and tests passed for `api-mcp`, `flows`, `web-console` and `super-cli` (41/41 tests); architecture passed for 34 packages, and all 43 benchmark metrics were within budget. The fixture-based Chromium check reported zero axe violations in desktop/mobile English LTR and Arabic RTL, visited all 21 keyboard targets and generated eight screenshots. The repository-wide `pnpm run typecheck` was attempted twice but was killed by the environment with exit 137 during its full serial build; it remains unverified. Browser evidence is local-fixture Chromium only, not a screen-reader study, cross-browser check or live integration test. The local bundle/source-archive handoff and prerequisites are documented in the root [EXPORT-README](../EXPORT-README.md).
 
 ## Packages in this repository
 
@@ -41,7 +43,7 @@ Start with the [quickstart](QUICKSTART.md). The [Round 7 local checks](ROUND-7-L
 | --- | --- |
 | `agent-orchestra` | Runs tasks with one or more agents; can serialize checksummed event bundles and replay them into deterministic span trees. |
 | `ample` | Upstream tool for publishing workspace apps through Ample. |
-| `api-mcp` | Serves the local tool list, console state (including an optional span-tree snapshot) and authenticated owner decisions. |
+| `api-mcp` | Serves the local tool list, console state (including optional trace and bounded outcome-ledger projections) and authenticated owner decisions. |
 | `apps` | Upstream bridge to connected apps through Composio. |
 | `arabic-ux` | Keeps older Arabic language helpers working with the shared language package. |
 | `atomicmail` | Upstream connector for a hosted agent inbox. |
@@ -50,6 +52,7 @@ Start with the [quickstart](QUICKSTART.md). The [Round 7 local checks](ROUND-7-L
 | `context` | Upstream connection for live web answers. |
 | `core` | Upstream assistant runtime for prompts, tools, memory and schedules. |
 | `eval-harness` | Compares recorded runs and supplies local safeguards for a possible future evaluation. |
+| `flows` | Validates flow definitions and runs them through explicit channel/action/clock ports; the console editor's dry runs use fakes only. |
 | `gateway` | Upstream relay that routes messages to hosted agents. |
 | `http-adapters` | Optional model and speech connections, plus the agreed shape of a phone provider connection. |
 | `inkbox` | Upstream bridge for identities and messages through Inkbox. |
@@ -65,17 +68,17 @@ Start with the [quickstart](QUICKSTART.md). The [Round 7 local checks](ROUND-7-L
 | `regret-model` | Uses past approvals and corrections to estimate possible objections; automatic thresholds are off by default. |
 | `server` | Upstream assistant process for chat, scheduling and incoming messages. |
 | `skill-lab` | Compares skill versions offline and records the owner's promotion decision. |
-| `super-cli` | Starts and checks the local demo without a real account or provider. |
+| `super-cli` | Starts the local fixture console/API, check, replay, and owner-policy demo without real accounts or providers. |
 | `tool-catalog` | Holds searchable, validated tool metadata; it does not execute tools or contact providers. |
 | `tool-runtime` | Defines controlled browser and command interfaces, read-only docs/browser/UI quality tools, and fake adapters. |
 | `voice-telephony` | Defines call, consent and safety rules; turn-taking, barge-in and STT/TTS provider swaps are tested with fakes only. |
-| `web-console` | Shows task activity, pending approvals, permissions and validated replayed trace spans; no browser run was completed. |
+| `web-console` | Shows task activity, approvals, permissions, bounded outcome-ledger evidence and replayed traces; includes an Arabic RTL-capable flow editor with fake-only dry runs. Fixture UI passed a Chromium keyboard/axe audit; it is not a live service or provider console. |
 | `whatsapp` | Upstream WhatsApp connector for a linked device. |
 
 ## What is still missing
 
-- A run on supported Node and an actual browser check of the packaged demo. The simulated page test cannot catch layout, accessibility, or browser-only failures.
+- Repository-wide typecheck remains unverified: two serial `pnpm run typecheck` attempts were killed with exit 137 during the workspace build. The packaged fixture shell did pass a Chromium axe/keyboard/layout check, but cross-browser testing and review with screen readers or other assistive technologies remain outstanding.
 - Host-managed consent, retention, deletion and stop enforcement. The evaluation controls are in memory and made-up data is not proof that the redaction rules will catch every identifier.
 - Supported-filesystem crash/power-loss evidence, an owner backup procedure and durable replay of publisher trust history. Full replay now verifies every stored snapshot and committed segment, and a temporary-copy restore drill passed; target-filesystem recovery and clean-machine/offline setup remain unproven.
 - Service-by-service evidence that a real destination honors repeat keys. A retrying client alone cannot guarantee an action happened only once.
-- A standalone offline release, production authentication and a provider readiness review. Keep the demo on the same machine and do not expose it to the internet.
+- A standalone offline release, cold clean-machine/dependency-cache rehearsal, production authentication and a provider readiness review. The Round 13 local export is a handoff bundle, not a production release; keep the demo on the same machine and do not expose it to the internet.

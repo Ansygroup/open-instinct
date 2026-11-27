@@ -274,6 +274,29 @@ Reviewed OpenMausBot at `95f3c9f1628ce72b8b83373af7bfa46400f1c187`; its root Apa
 
 ---
 
+## Round 13 Status — local console and flow-editor integration
+
+| Item | Local delivery | Evidence |
+| :--- | :--- | :--- |
+| 1 | Extended the fixture console state with a bounded, read-only outcome-ledger projection and a validated replayed trace view. The ledger exposes task state/result/evidence but omits owner ID, original request text, follow-ups and artifact paths; unknown projection fields are rejected. | `api-mcp` 7/7 and `web-console` 22/22 focused tests; browser fixture includes ledger and trace. |
+| 2 | Added Arabic console locale and RTL layout, stable disclosure state and focus through polling/locale repaint, skip links, clear page heading hierarchy and >=44px shell controls. | Chromium/axe: zero violations in desktop/mobile English LTR and Arabic RTL; all 21 keyboard targets visited; 8 screenshots in `docs/screenshots/`. |
+| 3 | Added a flow editor for validated keyword triggers and action names/JSON inputs, with English/Arabic strings and a deterministic dry run through in-memory fake channel/action/clock ports. | `flows` 5/5 and browser interaction/validation checks. The fixture editor does not persist changes or execute real actions. |
+| 4 | Packaged the flow and console browser modules in the local fixture shell with same-origin assets and a nonce-constrained CSP; extended the Chromium audit for keyboard traversal, skip links, disclosures, target dimensions, fake dry runs and error capture. | Eight viewport/direction screenshots; no browser page errors. No external network or provider was used. |
+| 5 | Hardened the root test runner: serial package execution by default, one Vitest worker, bounded per-package heap/time and JSON summaries. | Two Node 22.19.0 root runs each: **1,666/1,667 passed, 0 failed, 1 pending (`inkbox`); 475/475 suites; 0/34 package commands failed**. Four changed-package builds and focused tests passed (41/41). |
+| 6 | Refreshed the audit and owner overview, and added the local-only bundle/source-archive exporter plus [export handoff](../EXPORT-README.md). Export requires a clean tree and local refs; generated artifacts are outside Git. | Architecture passed 34 packages / 206 files / 194 edges / 9 rules; the benchmark gate passed 43/43, and the offline docs check passed 25 pages / 166 links. The full workspace `pnpm run typecheck` was attempted twice but killed with exit 137 during its serial build (first at `apps`, then `core`); this remains incomplete. |
+
+**Round 13 limits:** The Chromium run covers only the local fixture shell; it does not establish cross-browser behavior, screen-reader usability, production security or live API/provider operation. The editor keeps changes in local UI state and does not persist them. A complete repository-wide typecheck is still outstanding after two environment kills. The [Round 13 local-check record](./ROUND-13-LOCAL-CHECKS.md) has exact commands, results and screenshot paths. No remote, push or deployment was used.
+
+## Round 14 Plan
+
+1. Revisit the resource-limited workspace typecheck with a reproducible bounded diagnostic, and report a true completion result rather than treating exit 137 as a pass.
+2. Run the fixture console across additional browsers and assistive technologies; keep the current Chromium/axe results clearly scoped to the local UI.
+3. Decide whether flow editing needs durable host persistence. If so, define an explicit host-owned save contract and authorization path before enabling persistence; keep fake dry runs separate from real action dispatch.
+4. Rehearse the local export on a clean clone/machine and verify dependency preparation; test storage recovery/backup on the intended filesystem. The bundle and checksum do not establish offline installation or sender authenticity.
+5. Keep live providers, external effects and evaluation disabled until separately approved and validated service by service.
+
+---
+
 ## Prior Art and Ideas
 
 Most first-party packages in this repository are authored in clean TypeScript without external code. Round 11 adds one documented Apache-2.0 adaptation in `@open-instinct/audit-redaction`; its exact source files, commit, license and changes are recorded in [`docs/VENDORING.md`](./VENDORING.md), `third_party/`, and root [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md). Strictly copyleft/GPL or unclear-license voice/SIP stacks (`OHF-Voice/piper1-gpl`, `pjsip/pjproject`, `asterisk/asterisk`, `signalwire/freeswitch`) remain **explicitly excluded** and are never depended upon or copied. The Round 9 research synthesis records 15 GitHub API license/star snapshots and the ideas taken or declined in [RESEARCH-ROUND-9.md](RESEARCH-ROUND-9.md); `NOASSERTION` and `null` are preserved verbatim rather than guessed.
