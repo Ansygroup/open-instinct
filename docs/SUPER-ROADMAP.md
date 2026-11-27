@@ -236,11 +236,39 @@ On Node v20.20.2, 341 scoped tests across 15 packages and all 30 fixture budget 
 3. **Make evaluation controls enforceable by the host.** Add authenticated consent, durable withdrawal and deletion, periodic budget/expiry checks, and auditable cancellation. Keep evaluation disabled and rehearse all cases with fixtures before asking the owner to approve any live pilot.
 4. **Keep provider effects disabled until ready.** Validate receipt retention, reconciliation and duplicate-effect handling using destination test doubles. Do not enable telephony or write providers based on loopback tests.
 
+## Round 10 Status — local-only implementation, fixture evidence
+
+### Part A — audit fixes
+
+| Item | Status and evidence | Commit(s) |
+| --- | --- | --- |
+| A16 | Root test now builds workspace outputs first and reports aggregate JSON counts. The one full run remains non-green on unsupported Node 20.20.2: 1,569/1,571 passed, 1 failed, 1 pending; 439/448 suites passed and 2/31 package commands failed. Not rerun. | `1b3f6fd` |
+| A08 | Bounded event history preserves sequence/truncation state; producer, consumer and limiter waiters have caps and benchmark budgets. | `e4c6e73` |
+| A09 | Shared journal lease, single startup replay and cached decision projection. Focused CLI tests/build passed; the follow-up typecheck passed. | `83e0a20`, audit follow-up `90c68f3` |
+| A10 | Full replay checks every snapshot/segment; temporary-copy restore drill passed. Target filesystem/power-loss rehearsal remains open. | `9c1924d` |
+| A04 | Module-backed timed-out tools run in disposable workers which are terminated on timeout/abort; inline callback work remains cooperative. | `3b305ec` |
+| A05 | Independent HTTPS origin allowlist, DNS validation/pinning, IPv6 parsing and full `3fff::/20` documentation-prefix boundary. Fakes only; no external request. | `e7fbf7c`, `fad79cd`, `3dcde6f` |
+| Console review | Focus restoration, bidi isolation, clear polling states and inbox-first order; no real-browser evidence. | `c2f0756` |
+| Audit refresh | Root `AUDIT.md` updated with follow-up evidence and limitations. | `a7c120c`, `90c68f3` |
+
+### Part B — local capabilities
+
+| Deliverable | Scope and focused evidence | Commit(s) |
+| --- | --- | --- |
+| Tool catalog and quality tools | Metadata-only `ToolCatalog`; fixture docs lookup, browser inspection and UI assertions; 4/4 catalog and 26/26 runtime tests. | `168e49c`, `db8438d` |
+| Versioned skill fixtures | Five inert JSON skills and author guide; 7/7 package tests. | `e7ae801` |
+| Plain-file memory | Canonical Markdown export, checksum, atomic owner-only writes, symlink-safe load and deterministic read-only recall; 44/44 package tests. | `e4b32fd` |
+| Replayable traces | Canonical checksummed event bundles, deterministic span tree, bounded validation and read-only console panel; `agent-orchestra` 49/49, `api-mcp` 7/7, `web-console` 17/17. | `fa1c3b3`, `2ec0164` |
+| Fake voice provider swap | Captures one fake STT/TTS pair for a complete turn and switches between turns; `voice-telephony` 10/10 and fake-clock latencies 185 ms / 110 ms. No live provider. | `7001e71` |
+| Research and handoff docs | Fifteen repository metadata snapshots and decisions; roadmap, overview and local-export instructions refreshed. | [Research synthesis](RESEARCH-ROUND-9.md) |
+
+`node tools/check-bench.mjs` passed all 42 metrics, including new 111-span tree-build and checksummed-replay budgets. Other scoped Round 10 results include `perf` 16/16, `outcome-ledger` 25/25, `super-cli` 6/6 and `http-adapters` 9/9. No full-suite rerun, live provider, browser service, deployment, push, or remote was used. Remaining evidence gaps are a supported Node >=22.19.0 run, real browser/accessibility checks, target-filesystem and clean-machine recovery/export rehearsal, and live integrations only after separate owner approval.
+
 ---
 
 ## Prior Art and Ideas
 
-All packages in this repository are authored from scratch in clean TypeScript (**zero code copied** from external projects). Strictly copyleft/GPL or unclear-license voice/SIP stacks (`OHF-Voice/piper1-gpl`, `pjsip/pjproject`, `asterisk/asterisk`, `signalwire/freeswitch`) are **explicitly excluded** and never depended upon or copied.
+All packages in this repository are authored from scratch in clean TypeScript (**zero code copied** from external projects). Strictly copyleft/GPL or unclear-license voice/SIP stacks (`OHF-Voice/piper1-gpl`, `pjsip/pjproject`, `asterisk/asterisk`, `signalwire/freeswitch`) are **explicitly excluded** and never depended upon or copied. The Round 9 research synthesis records 15 GitHub API license/star snapshots and the ideas taken or declined in [RESEARCH-ROUND-9.md](RESEARCH-ROUND-9.md); `NOASSERTION` and `null` are preserved verbatim rather than guessed.
 
 | Project | Repository URL | License | Ideas & Architectural Patterns Adapted |
 | :--- | :--- | :--- | :--- |
