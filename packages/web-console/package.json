@@ -33,6 +33,7 @@
     "@open-instinct/outcome-ledger": "workspace:*"
   },
   "dependencies": {
-    "@open-instinct/api-mcp": "workspace:*"
+    "@open-instinct/api-mcp": "workspace:*",
+    "@open-instinct/flows": "workspace:*"
   }
 }

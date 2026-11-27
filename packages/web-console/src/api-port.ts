@@ -1,4 +1,5 @@
 // Copyright (c) the project owner
+import type { ConsoleLedgerItem } from "@open-instinct/api-mcp";
 import type { ConsoleAction, ConsolePort, ConsoleState, ConsoleTraceNode } from "./index.js";
 
 type Observer = (state: ConsoleState) => void;
@@ -6,6 +7,9 @@ const empty: ConsoleState = { chat: [], agents: [], timeline: [], memory: [], ap
 const TRACE_KINDS = new Set(["run", "agent", "model", "tool", "guardrail", "fanout", "branch"]);
 const TRACE_STATUSES = new Set(["running", "ok", "error", "cancelled"]);
 const TRACE_FIELDS = new Set(["spanId", "parentSpanId", "name", "kind", "branchId", "agentId", "startMs", "endMs", "durationMs", "status", "children", "attributes"]);
+const LEDGER_STATES = new Set(["open", "in_progress", "done", "blocked", "failed"]);
+const LEDGER_EVIDENCE_KINDS = new Set(["test_output", "page_snapshot", "tool_receipt", "command_output", "external_confirmation"]);
+const LEDGER_FIELDS = new Set(["taskId", "state", "headlineResult", "blockerOrFailureDetail", "nextActionRecommended", "evidence"]);
 function traceString(value: unknown, maxLength: number): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.length <= maxLength;
 }
@@ -47,6 +51,38 @@ function parseTraceTree(value: unknown): readonly ConsoleTraceNode[] | undefined
   };
   return Object.freeze(walk(value, 0));
 }
+function parseLedger(value: unknown): readonly ConsoleLedgerItem[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 5_000) throw new Error("Invalid console snapshot");
+  return Object.freeze(value.map(raw => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Invalid console snapshot");
+    const row = raw as Record<string, unknown>;
+    if (Object.keys(row).some(key => !LEDGER_FIELDS.has(key)) || !traceString(row.taskId, 200) ||
+        typeof row.state !== "string" || !LEDGER_STATES.has(row.state) || !Array.isArray(row.evidence) || row.evidence.length > 64) {
+      throw new Error("Invalid console snapshot");
+    }
+    for (const key of ["headlineResult", "blockerOrFailureDetail", "nextActionRecommended"]) {
+      if (row[key] !== undefined && !traceString(row[key], 2_000)) throw new Error("Invalid console snapshot");
+    }
+    const evidence = row.evidence.map(item => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Invalid console snapshot");
+      const proof = item as Record<string, unknown>;
+      if (Object.keys(proof).some(key => key !== "kind" && key !== "summary") ||
+          typeof proof.kind !== "string" || !LEDGER_EVIDENCE_KINDS.has(proof.kind) || !traceString(proof.summary, 2_000)) {
+        throw new Error("Invalid console snapshot");
+      }
+      return Object.freeze({ kind: proof.kind as ConsoleLedgerItem["evidence"][number]["kind"], summary: proof.summary as string });
+    });
+    return Object.freeze({
+      taskId: row.taskId,
+      state: row.state as ConsoleLedgerItem["state"],
+      ...(row.headlineResult === undefined ? {} : { headlineResult: row.headlineResult as string }),
+      ...(row.blockerOrFailureDetail === undefined ? {} : { blockerOrFailureDetail: row.blockerOrFailureDetail as string }),
+      ...(row.nextActionRecommended === undefined ? {} : { nextActionRecommended: row.nextActionRecommended as string }),
+      evidence: Object.freeze(evidence),
+    });
+  }));
+}
 function parseSnapshot(value: unknown): ConsoleState {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid console snapshot");
   const snapshot = value as Record<string, unknown>;
@@ -56,8 +92,9 @@ function parseSnapshot(value: unknown): ConsoleState {
     if (!Array.isArray(items) || items.length > 5_000 || !items.every(row => row && typeof row === "object" && fields.every(field => typeof row[field] === "string") &&
         (key !== "agents" || row.parentId === undefined || typeof row.parentId === "string"))) throw new Error("Invalid console snapshot");
   }
+  const ledger = parseLedger(snapshot.ledger);
   const traceTree = parseTraceTree(snapshot.traceTree);
-  return { ...(value as ConsoleState), ...(traceTree === undefined ? {} : { traceTree }), readOnly: true };
+  return { ...(value as ConsoleState), ...(ledger === undefined ? {} : { ledger }), ...(traceTree === undefined ? {} : { traceTree }), readOnly: true };
 }
 
 /** Read-only live snapshot port. Prefer same-origin URLs in browser; no auth token is persisted. */

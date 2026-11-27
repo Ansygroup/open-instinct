@@ -35,11 +35,21 @@ it("serves packaged assets, snapshots and actual fixture skill promotion only on
     expect(page.headers.get("content-security-policy")).toContain("frame-ancestors 'none'");
     const html = await page.text();
     expect(html).toContain("Local fixture mode");
+    expect(html).toContain('href="#console"');
+    expect(html).toContain('href="#flows"');
+    expect(html).toContain('id="flows" tabindex="-1"');
     expect(html).not.toContain(PLACEHOLDER_OWNER_TOKEN);
     expect((await fetch(`${base}/assets/console.js`)).headers.get("content-type")).toContain("javascript");
+    for (const asset of ["flows-editor.js", "trace-panel.js", "flows.js"]) {
+      expect((await fetch(`${base}/assets/${asset}`)).headers.get("content-type")).toContain("javascript");
+    }
+    expect(await (await fetch(`${base}/console.css`)).text()).toContain("min-block-size:44px");
     const authorization = `Bearer ${PLACEHOLDER_BEARER}`;
     const view = () => fetch(`${base}/console/state`, { headers: { authorization } }).then(x => x.json());
-    const initial = await view() as { approvals: { targetType: string; id: string }[] };
+    const initial = await view() as { approvals: { targetType: string; id: string }[]; ledger: { taskId: string; evidence: { kind: string }[]; ownerId?: string }[]; traceTree: { spanId: string }[] };
+    expect(initial.ledger.some(item => item.taskId === "fixture-skill-review" && item.evidence.some(evidence => evidence.kind === "test_output"))).toBe(true);
+    expect(initial.ledger.some(item => item.ownerId)).toBe(false);
+    expect(initial.traceTree[0]?.spanId).toBe("fixture-run");
     const skill = initial.approvals.find(item => item.targetType === "skill")!;
     const post = (path: string, body: object) => fetch(`${base}${path}`, { method: "POST", headers: { authorization, "x-oi-owner-token": PLACEHOLDER_OWNER_TOKEN }, body: JSON.stringify(body) });
     const input = { type: "skill", id: skill.id, choice: "approve" };

@@ -7,10 +7,12 @@ const capNodes = 2_000;
 const capDepth = 64;
 
 /** Render only a pre-replayed local trace projection; never executes event payloads. */
-export function renderTracePanel(state: { readonly traceTree?: readonly ConsoleTraceNode[] }, locale: "en" | "es" = "en"): string {
+export function renderTracePanel(state: { readonly traceTree?: readonly ConsoleTraceNode[] }, locale: "en" | "es" | "ar" = "en"): string {
   const labels = locale === "en"
     ? { title: "Replayable run trace", empty: "No span records to show.", capped: "Trace display capped for safety." }
-    : { title: "Traza de ejecución reproducible", empty: "No hay registros de intervalos.", capped: "La vista de la traza se limitó por seguridad." };
+    : locale === "es"
+      ? { title: "Traza de ejecución reproducible", empty: "No hay registros de intervalos.", capped: "La vista de la traza se limitó por seguridad." }
+      : { title: "أثر التشغيل القابل لإعادة العرض", empty: "لا توجد سجلات للأجزاء.", capped: "تم تحديد عرض الأثر لأسباب تتعلق بالسلامة." };
   let count = 0;
   let capped = false;
   const render = (nodes: unknown, depth: number): string => {

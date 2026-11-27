@@ -42,6 +42,22 @@ it("validates a replayed span tree from the snapshot before exposing it to the c
   expect(malformed.snapshot().traceTree).toBeUndefined();
 });
 
+it("validates and renders a redacted outcome-ledger projection", async () => {
+  const ledger = [{ taskId: "task-fixture", state: "done", headlineResult: "Fixture result recorded",
+    evidence: [{ kind: "test_output", summary: "Synthetic local check passed" }] }];
+  const port = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async () => Response.json({ ...fixture, ledger }) });
+  await port.refresh();
+  expect(port.snapshot().ledger).toEqual(ledger);
+  expect(renderConsole(port.snapshot(), "ar")).toContain("سجل النتائج");
+  expect(renderConsole(port.snapshot(), "ar")).toContain("Synthetic local check passed");
+  expect(renderConsole(port.snapshot(), "ar")).toContain('lang="ar" dir="rtl"');
+
+  const invalid = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async () => Response.json({ ...fixture,
+    ledger: [{ ...ledger[0], ownerId: "must-not-be-projected" }] }) });
+  await expect(invalid.refresh()).rejects.toThrow(/Invalid console snapshot/);
+  expect(invalid.snapshot().ledger).toBeUndefined();
+});
+
 it("rejects malformed fixture payloads without replacing the last snapshot", async () => {
   const port = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async () => Response.json({ ...fixture, timeline: [null] }) });
   await expect(port.refresh()).rejects.toThrow(/Invalid console snapshot/);

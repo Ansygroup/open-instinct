@@ -27,6 +27,20 @@ export interface ConsoleTraceSpan {
   readonly status: "running" | "ok" | "error" | "cancelled";
   readonly children: readonly ConsoleTraceSpan[];
 }
+export type ConsoleLedgerTaskState = "open" | "in_progress" | "done" | "blocked" | "failed";
+export type ConsoleLedgerEvidenceKind = "test_output" | "page_snapshot" | "tool_receipt" | "command_output" | "external_confirmation";
+export interface ConsoleLedgerEvidence {
+  readonly kind: ConsoleLedgerEvidenceKind;
+  readonly summary: string;
+}
+export interface ConsoleLedgerItem {
+  readonly taskId: string;
+  readonly state: ConsoleLedgerTaskState;
+  readonly headlineResult?: string;
+  readonly blockerOrFailureDetail?: string;
+  readonly nextActionRecommended?: string;
+  readonly evidence: readonly ConsoleLedgerEvidence[];
+}
 export interface ConsoleSnapshot {
   readonly chat: readonly { speaker: string; text: string }[];
   readonly agents: readonly { id: string; state: string; parentId?: string }[];
@@ -34,6 +48,7 @@ export interface ConsoleSnapshot {
   readonly memory: readonly { note: string; why: string }[];
   readonly approvals: readonly { id: string; label: string; targetType?: "approval" | "skill" }[];
   readonly permissions: readonly { id: string; label: string }[];
+  readonly ledger?: readonly ConsoleLedgerItem[];
   readonly traceTree?: readonly ConsoleTraceSpan[];
 }
 export interface CatalogOptions {

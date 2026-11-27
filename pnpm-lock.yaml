@@ -629,6 +629,9 @@ importers:
       '@open-instinct/eval-harness':
         specifier: workspace:*
         version: link:../eval-harness
+      '@open-instinct/flows':
+        specifier: workspace:*
+        version: link:../flows
       '@open-instinct/outcome-ledger':
         specifier: workspace:*
         version: link:../outcome-ledger
@@ -707,6 +710,9 @@ importers:
       '@open-instinct/api-mcp':
         specifier: workspace:*
         version: link:../api-mcp
+      '@open-instinct/flows':
+        specifier: workspace:*
+        version: link:../flows
     devDependencies:
       '@open-instinct/outcome-ledger':
         specifier: workspace:*

@@ -24,6 +24,7 @@ class RootShim extends ElementShim {
   addEventListener(type: string, listener: RootShim["listeners"] extends Map<string, infer F> ? F : never) { this.listeners.set(type, listener); }
   removeEventListener(type: string) { this.listeners.delete(type); }
   querySelector(selector: string) { return selector === "[data-status]" ? this.status : selector === 'input[name="message"]' ? this.input : null; }
+  querySelectorAll(_selector: string) { return []; }
   fire(type: string, target: unknown) { const preventDefault = vi.fn(); this.listeners.get(type)?.({ target, preventDefault }); return preventDefault; }
 }
 const state: ConsoleState = { chat: [], agents: [], timeline: [], memory: [], approvals: [{ id: "review-fixture", label: "Fixture skill", targetType: "skill" }], permissions: [] };

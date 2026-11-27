@@ -17,7 +17,9 @@ it("graph and timeline show the relationship and ordered run events", () => {
   expect(renderTimeline(fixture, "en")).toContain("<time><bdi>12:00</bdi></time> <bdi>Draft reviewed</bdi>");
 });
 it("why-trace and inbox render explanations and scoped action IDs", () => {
-  expect(renderMemory(fixture, "en")).toContain("<summary><bdi>Draft format</bdi></summary><bdi>Owner correction</bdi>");
+  const memory = renderMemory(fixture, "en");
+  expect(memory).toContain('data-focus-key="memory:');
+  expect(memory).toContain("<bdi>Draft format</bdi></summary><bdi>Owner correction</bdi>");
   const result = renderInbox(fixture, "en");
   expect(result).toContain('data-action="approve" data-id="a&quot;"');
   expect(result).toContain('data-action="reject"');
@@ -28,6 +30,10 @@ it("locale switcher renders translated labels and selection", () => {
   expect(result).toContain('value="es" selected');
   expect(result).toContain("Permisos");
   expect(result).toContain('lang="es"');
+  const arabic = renderConsole(fixture, "ar");
+  expect(arabic).toContain('value="ar" selected');
+  expect(arabic).toContain("الموافقات");
+  expect(arabic).toContain('lang="ar" dir="rtl"');
 });
 it("renders replayed trace spans as an escaped nested console panel", () => {
   const traceTree = [{ spanId: "run", name: "Run <fixture>", kind: "run" as const, startMs: 0, endMs: 20, durationMs: 20, status: "ok" as const,
@@ -79,7 +85,8 @@ it("isolates mixed-direction text in every owner-visible user-content panel", ()
   expect(renderChat(rtl, "en")).toContain("<bdi><strong>المالك</strong></bdi>: <bdi>Keep English item 42</bdi>");
   expect(renderAgentGraph(rtl, "en")).toContain("<bdi>root</bdi> → <bdi><strong>عامل</strong></bdi> (<bdi>متوقف</bdi>)");
   expect(renderTimeline(rtl, "en")).toContain("<time><bdi>١٢:٣٠</bdi></time> <bdi>تمت المراجعة</bdi>");
-  expect(renderMemory(rtl, "en")).toContain("<summary><bdi>تفضيل</bdi></summary><bdi>Use English dates</bdi>");
+  expect(renderMemory(rtl, "en")).toContain('data-focus-key="memory:');
+  expect(renderMemory(rtl, "en")).toContain("<bdi>تفضيل</bdi></summary><bdi>Use English dates</bdi>");
   expect(rendered).toContain("<bdi>مراجعة draft</bdi>");
   expect(rendered).toContain("<bdi>صلاحية read</bdi>");
 });
