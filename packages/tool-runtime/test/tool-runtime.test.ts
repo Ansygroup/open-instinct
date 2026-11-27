@@ -173,7 +173,7 @@ describe("ToolRuntime: policy gate, approval gate, budget ceiling, and audit log
     expect(bogus.status).toBe("denied");
   });
 
-  it("rejects cross-tool token replay attacks (approval token bound to toolName + principalId)", async () => {
+  it("rejects cross-tool approval-token replay attacks", async () => {
     const approvalGate = new InMemoryApprovalGate();
     const rt = new ToolRuntime({ approvalGate });
     rt.register(deleteRepoTool);
@@ -199,6 +199,81 @@ describe("ToolRuntime: policy gate, approval gate, budget ceiling, and audit log
     if (hijack.status === "denied") {
       expect(hijack.outcome).toBe("denied_approval");
     }
+  });
+
+  it("binds an approval to canonical arguments and consumes the token once", async () => {
+    const approvalGate = new InMemoryApprovalGate();
+    const rt = new ToolRuntime({ approvalGate });
+    rt.register(wireTransferTool);
+    rt.register(deleteRepoTool);
+    const owner = { id: "owner", tier: "owner" as const };
+    const request = { amountUsd: 250, recipient: "Landlord" };
+
+    const pending = await rt.invoke({ toolName: "bank.transfer", args: request, principal: owner });
+    if (pending.status !== "pending_approval") throw new Error("Expected pending approval");
+    expect(pending.approvalToken).toMatch(/^APRV-[A-Za-z0-9_-]{43}$/);
+    expect(approvalGate.settle(pending.approvalToken, true)).toBe(true);
+    const otherPending = await rt.invoke({ toolName: "repo.delete", args: { repo: "secondary" }, principal: owner });
+    expect(otherPending.status).toBe("pending_approval");
+
+    const changed = await rt.invoke({
+      toolName: "bank.transfer",
+      args: { recipient: "Attacker", amountUsd: 9_999 },
+      principal: owner,
+      approvedToken: pending.approvalToken,
+    });
+    expect(changed.status).toBe("denied");
+    if (changed.status === "denied") expect(changed.outcome).toBe("denied_approval");
+
+    // Key order is not semantically meaningful; the exact approved request still runs once.
+    const approved = await rt.invoke({
+      toolName: "bank.transfer",
+      args: { recipient: "Landlord", amountUsd: 250 },
+      principal: owner,
+      approvedToken: pending.approvalToken,
+    });
+    expect(approved.status).toBe("ok");
+
+    const replay = await rt.invoke({
+      toolName: "bank.transfer",
+      args: request,
+      principal: owner,
+      approvedToken: pending.approvalToken,
+    });
+    expect(replay.status).toBe("denied");
+    if (replay.status === "denied") expect(replay.outcome).toBe("denied_approval");
+  });
+
+  it("expires pending approval tokens and rejects cyclic arguments without execution", async () => {
+    let now = 1_000;
+    const approvalGate = new InMemoryApprovalGate({ ttlMs: 50, nowMs: () => now });
+    const rt = new ToolRuntime({ approvalGate, nowMs: () => now });
+    rt.register(wireTransferTool);
+    const owner = { id: "owner", tier: "owner" as const };
+
+    const pending = await rt.invoke({
+      toolName: "bank.transfer",
+      args: { amountUsd: 10, recipient: "Fixture" },
+      principal: owner,
+    });
+    if (pending.status !== "pending_approval") throw new Error("Expected pending approval");
+    now += 50;
+    expect(approvalGate.settle(pending.approvalToken, true)).toBe(false);
+    const expired = await rt.invoke({
+      toolName: "bank.transfer",
+      args: { amountUsd: 10, recipient: "Fixture" },
+      principal: owner,
+      approvedToken: pending.approvalToken,
+    });
+    expect(expired.status).toBe("denied");
+    if (expired.status === "denied") expect(expired.reason).toContain("expired");
+
+    const circular: Record<string, unknown> = { amountUsd: 10, recipient: "Fixture" };
+    circular.self = circular;
+    const invalid = await rt.invoke({ toolName: "bank.transfer", args: circular, principal: owner });
+    expect(invalid.status).toBe("denied");
+    if (invalid.status === "denied") expect(invalid.outcome).toBe("denied_approval");
+    expect(rt.getSpentUsd()).toBe(0);
   });
 
   it("enforces cumulative maxBudgetUsd ceiling and charges 0 on denied/failed calls", async () => {

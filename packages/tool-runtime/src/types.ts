@@ -61,11 +61,17 @@ export interface ApprovalGateStatus {
 }
 
 export interface ApprovalGatePort {
+  /**
+   * The returned token must be bound to tool, principal, risk level, and requestDigest; an approved
+   * token must be consumed at most once. The digest is a stable hash of bounded JSON arguments so
+   * an approval cannot silently authorize a different target, amount, or payload.
+   */
   checkOrRequest(params: {
     toolName: string;
     principalId: string;
     riskLevel: RiskLevel;
     args: Record<string, unknown>;
+    requestDigest: string;
     providedToken?: string;
   }): ApprovalGateStatus;
 }

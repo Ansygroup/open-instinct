@@ -1,7 +1,9 @@
 // Copyright (c) the project owner
 
+import { randomBytes } from "node:crypto";
 import { OwnerPolicyStore } from "@open-instinct/owner-policy";
 import { ToolAuditRedactor } from "@open-instinct/audit-redaction";
+import { approvalRequestDigest } from "./approval-binding.js";
 import {
   TRUST_TIER_ORDER,
   type ApprovalGatePort,
@@ -54,58 +56,127 @@ export class DefaultPolicyGate implements PolicyGatePort {
   }
 }
 
+const DEFAULT_APPROVAL_TTL_MS = 15 * 60_000;
+const MAX_APPROVAL_TTL_MS = 24 * 60 * 60_000;
+const MAX_APPROVAL_RECORDS = 10_000;
+
+export interface InMemoryApprovalGateOptions {
+  ttlMs?: number;
+  nowMs?: () => number;
+}
+
+interface InMemoryApprovalRecord {
+  token: string;
+  toolName: string;
+  principalId: string;
+  riskLevel: ToolSpec["riskLevel"];
+  requestDigest: string;
+  expiresAtMs: number;
+  status: "pending" | "approved" | "denied";
+  reason?: string;
+}
+
 /**
- * In-memory approval gate issuing deterministic tokens (`APRV-1`, `APRV-2`, ...) and
- * settling pending approvals explicitly.
+ * In-memory approval gate issuing opaque tokens and settling pending approvals explicitly.
+ * Each token is bound to one principal, tool, risk level, and canonical argument digest, expires
+ * after a short TTL, and can authorize at most one execution. Production approval ports must
+ * preserve the same binding/expiry/one-use contract in their own durable store.
  */
 export class InMemoryApprovalGate implements ApprovalGatePort {
-  private counter = 0;
-  private readonly records = new Map<
-    string,
-    {
-      token: string;
-      toolName: string;
-      principalId: string;
-      status: "pending" | "approved" | "denied";
+  private readonly nowMs: () => number;
+  private readonly ttlMs: number;
+  private readonly records = new Map<string, InMemoryApprovalRecord>();
+
+  constructor(options: InMemoryApprovalGateOptions = {}) {
+    this.nowMs = options.nowMs ?? (() => Date.now());
+    this.ttlMs = options.ttlMs ?? DEFAULT_APPROVAL_TTL_MS;
+    if (!Number.isSafeInteger(this.ttlMs) || this.ttlMs < 1 || this.ttlMs > MAX_APPROVAL_TTL_MS) {
+      throw new RangeError(`Approval TTL must be an integer from 1 to ${MAX_APPROVAL_TTL_MS} ms`);
     }
-  >();
+  }
+
+  private currentTime(): number {
+    const now = this.nowMs();
+    if (!Number.isSafeInteger(now) || now < 0) throw new RangeError("Approval clock must return a non-negative safe integer");
+    return now;
+  }
+
+  private expireIfNeeded(record: InMemoryApprovalRecord, now: number): void {
+    if ((record.status === "pending" || record.status === "approved") && now >= record.expiresAtMs) {
+      record.status = "denied";
+      record.reason = "Approval token expired";
+    }
+  }
+
+  private prune(now: number): void {
+    for (const [token, record] of this.records) {
+      this.expireIfNeeded(record, now);
+      if (record.status === "denied") this.records.delete(token);
+    }
+  }
 
   checkOrRequest(params: {
     toolName: string;
     principalId: string;
+    riskLevel: ToolSpec["riskLevel"];
+    args: Record<string, unknown>;
+    requestDigest: string;
     providedToken?: string;
   }): ApprovalGateStatus {
+    if (approvalRequestDigest(params.args) !== params.requestDigest) {
+      throw new Error("Approval request digest does not match the arguments");
+    }
+    const now = this.currentTime();
+
     if (params.providedToken) {
       const existing = this.records.get(params.providedToken);
       if (!existing) {
         return {
           status: "denied",
           token: params.providedToken,
-          reason: `Unknown approval token '${params.providedToken}'`,
+          reason: "Unknown approval token",
         };
       }
-      if (existing.toolName !== params.toolName || existing.principalId !== params.principalId) {
+      this.expireIfNeeded(existing, now);
+      if (
+        existing.toolName !== params.toolName ||
+        existing.principalId !== params.principalId ||
+        existing.riskLevel !== params.riskLevel ||
+        existing.requestDigest !== params.requestDigest
+      ) {
         return {
           status: "denied",
           token: params.providedToken,
-          reason: "Approval token does not match tool or principal",
+          reason: "Approval token does not match this principal, tool, risk level, and exact arguments",
         };
       }
-      return {
-        status: existing.status,
-        token: existing.token,
-        ...(existing.status === "denied" ? { reason: "Explicitly denied by owner" } : {}),
-      };
+      if (existing.status === "pending") {
+        return { status: "pending", token: existing.token, reason: existing.reason ?? `Pending owner approval (${existing.token})` };
+      }
+      if (existing.status === "approved") {
+        this.records.delete(existing.token);
+        return { status: "approved", token: existing.token };
+      }
+      const reason = existing.reason ?? "Explicitly denied by owner";
+      this.records.delete(existing.token);
+      return { status: "denied", token: existing.token, reason };
     }
 
-    this.counter += 1;
-    const token = `APRV-${this.counter}`;
-    this.records.set(token, {
+    this.prune(now);
+    if (this.records.size >= MAX_APPROVAL_RECORDS) throw new RangeError("In-memory approval request capacity reached");
+    const token = `APRV-${randomBytes(32).toString("base64url")}`;
+    const expiresAtMs = now + this.ttlMs;
+    if (!Number.isSafeInteger(expiresAtMs)) throw new RangeError("Approval expiry exceeds the safe clock range");
+    const record: InMemoryApprovalRecord = {
       token,
       toolName: params.toolName,
       principalId: params.principalId,
+      riskLevel: params.riskLevel,
+      requestDigest: params.requestDigest,
+      expiresAtMs: now + this.ttlMs,
       status: "pending",
-    });
+    };
+    this.records.set(token, record);
     return {
       status: "pending",
       token,
@@ -114,9 +185,19 @@ export class InMemoryApprovalGate implements ApprovalGatePort {
   }
 
   settle(token: string, approved: boolean): boolean {
-    const rec = this.records.get(token);
-    if (!rec || rec.status !== "pending") return false;
-    rec.status = approved ? "approved" : "denied";
+    const record = this.records.get(token);
+    if (!record) return false;
+    this.expireIfNeeded(record, this.currentTime());
+    if (record.status !== "pending") {
+      if (record.reason !== "Approval token expired") this.records.delete(token);
+      return false;
+    }
+    if (approved) record.status = "approved";
+    else {
+      record.status = "denied";
+      record.reason = "Explicitly denied by owner";
+      this.records.delete(token);
+    }
     return true;
   }
 }
@@ -295,13 +376,54 @@ export class ToolRuntime {
     // 3. Approval Gate
     let usedApprovalToken: string | undefined;
     if (policy.requiresApproval) {
-      const gateRes = this.approvalGate.checkOrRequest({
-        toolName: spec.name,
-        principalId: params.principal.id,
-        riskLevel: spec.riskLevel,
-        args: params.args,
-        providedToken: params.approvedToken,
-      });
+      let requestDigest: string;
+      try {
+        requestDigest = approvalRequestDigest(params.args);
+      } catch {
+        const reason = "Approval denied: arguments must be bounded plain JSON to bind this request safely.";
+        this.recordAudit({
+          callId,
+          timestampMs: startMs,
+          toolName: spec.name,
+          principalId: params.principal.id,
+          principalTier: params.principal.tier,
+          riskLevel: spec.riskLevel,
+          budgetCostUsd: 0,
+          outcome: "denied_approval",
+          reason,
+          durationMs: this.nowMs() - startMs,
+          argsSummary: params.args,
+        });
+        return { status: "denied", callId, outcome: "denied_approval", reason };
+      }
+
+      let gateRes: ApprovalGateStatus;
+      try {
+        gateRes = this.approvalGate.checkOrRequest({
+          toolName: spec.name,
+          principalId: params.principal.id,
+          riskLevel: spec.riskLevel,
+          args: params.args,
+          requestDigest,
+          providedToken: params.approvedToken,
+        });
+      } catch {
+        const reason = "Approval gate failed closed; no tool was executed.";
+        this.recordAudit({
+          callId,
+          timestampMs: startMs,
+          toolName: spec.name,
+          principalId: params.principal.id,
+          principalTier: params.principal.tier,
+          riskLevel: spec.riskLevel,
+          budgetCostUsd: 0,
+          outcome: "execution_error",
+          reason,
+          durationMs: this.nowMs() - startMs,
+          argsSummary: params.args,
+        });
+        return { status: "error", callId, reason };
+      }
       usedApprovalToken = gateRes.token;
 
       if (gateRes.status === "pending") {
