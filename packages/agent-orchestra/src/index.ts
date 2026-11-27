@@ -47,10 +47,24 @@ export {
 
 export {
   DEFAULT_ROLES,
+  FakeDecisionModel,
   TaskRouter,
+  type DecisionModelPort,
+  type DecisionModelPrediction,
+  type FakeDecisionModelRule,
   type RoutingDecision,
   type RoutingInput,
+  type TaskRouterOptions,
 } from "./roles-and-router.js";
+
+export {
+  PermissionBroker,
+  type PermissionRequestRecord,
+  type PermissionRequestStatus,
+  type PermissionResolutionResult,
+  type RiskyActionInput,
+  type RiskyActionTier,
+} from "./permission-broker.js";
 
 export {
   OrchestraEngine,

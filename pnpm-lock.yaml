@@ -27,6 +27,10 @@ importers:
         version: 3.2.7(@types/node@22.20.5)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.0)
 
   packages/agent-orchestra:
+    dependencies:
+      '@open-instinct/language-ux':
+        specifier: workspace:*
+        version: link:../language-ux
     devDependencies:
       '@types/node':
         specifier: ^22.15.0
