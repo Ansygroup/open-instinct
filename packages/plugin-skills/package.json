@@ -16,6 +16,8 @@
     "dist",
     "README.md",
     "NOTICE",
+    "NOTICE.third-party.txt",
+    "LICENSES",
     "samples"
   ],
   "engines": {

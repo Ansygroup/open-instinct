@@ -1,0 +1,8 @@
+Adapted source material is retained under the listed upstream licenses. Every local package below is marked “Modified for open-instinct” in its version README. The packages are data-only fake fixtures, not live tool handlers.
+
+MIT — Addy Osmani, `addyosmani/agent-skills`, commit `e997ac5b9a74eab332d5e9793bb38a38c8cfdd74`; see `LICENSES/AgentSkills-MIT.txt` and `third_party/agent-skills/`. Adapted samples: `accessibility-audit`, `security-review`, `context-map`.
+MIT — Ilias Ism, `Illyism/seo-skills`, commit `543ec5df0045883dabc0250187975143a673a696`; see `LICENSES/SeoSkills-MIT.txt` and `third_party/seo-skills/`. Adapted samples: `seo-blog-intro`, `seo-fact-check`.
+MIT — Leonardo Flores, `softaworks/agent-toolkit`, commit `3027f20f3181758385a1bb8c022d4041dfb4de84`; see `LICENSES/AgentToolkit-MIT.txt` and `third_party/agent-toolkit/`. Adapted sample: `qa-test-plan`.
+MIT — Trystan Sarrade, `Trystan-SA/product-engineer-skills`, commit `5e0534c97f29b82a5e2077000eb1cb8732f03296`; see `LICENSES/ProductEngineerSkills-MIT.txt` and `third_party/product-engineer-skills/`. Adapted samples: `feature-brief`, `user-interviews`, `unhappy-paths`.
+Apache-2.0 — theMobiusStrip, `theMobiusStrip/agentic-security-playbooks`, commit `cbd49f8467d55c480e1ba20a101c15b57508f912`; see `LICENSES/AgenticSecurityPlaybooks-Apache-2.0.txt` and `third_party/agentic-security-playbooks/`. Adapted sample: `agent-safety-review`.
+The separate Headroom inspiration snapshot under `third_party/headroom/` is Apache-2.0; no Headroom code was reused in the original local output limiter.

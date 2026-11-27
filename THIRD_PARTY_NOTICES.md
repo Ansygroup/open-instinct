@@ -35,3 +35,15 @@ At the same Apache-2.0 revision above, `server/agent-tool-policy.ts`, `packages/
 ## License scope
 
 The Open Instinct workspace root `LICENSE` and all upstream `LICENSE` files remain untouched. New package manifests remain `UNLICENSED`; each adapted MIT component carries its attribution and exact license copy in its package notice/license directory as well as its upstream source snapshot in `third_party/`.
+
+## Round 15 Part S — fixture-backed skill adaptations
+
+Owner-approved MIT/Apache-2.0 source files were selectively adapted to the local `oi-skill-v1` plugin format. The exact upstream files and root licenses are retained under `third_party/`; package-distribution copies of the licenses are in `packages/plugin-skills/LICENSES/`. Each local version includes a README marked **“Modified for open-instinct.”** Adaptations are inert JSON fixture/report shapes only; no upstream executable code, scripts, network handlers, or real user data are included. Fake-only tests and the local owner-policy signature gate are in `packages/plugin-skills/test/round15-source-skills.test.ts`.
+
+- **MIT — Addy Osmani, `addyosmani/agent-skills`, commit `e997ac5b9a74eab332d5e9793bb38a38c8cfdd74`:** `skills/accessibility-engineering/SKILL.md` → `accessibility-audit`; `skills/security-and-hardening/SKILL.md` → `security-review`; `skills/context-engineering/SKILL.md` → `context-map`. Verbatim source snapshots and `LICENSE` are under `third_party/agent-skills/`.
+- **MIT — Ilias Ism, `Illyism/seo-skills`, commit `543ec5df0045883dabc0250187975143a673a696`:** `content/intro/SKILL.md` → `seo-blog-intro`; `content/unslop-seo/SKILL.md` → `seo-fact-check`. Verbatim source snapshots and `LICENSE.md` are under `third_party/seo-skills/`.
+- **MIT — Leonardo Flores, `softaworks/agent-toolkit`, commit `3027f20f3181758385a1bb8c022d4041dfb4de84`:** `skills/qa-test-planner/SKILL.md` → `qa-test-plan`. Verbatim snapshot and `LICENSE` are under `third_party/agent-toolkit/`; the Figma/live-service workflow is excluded from the local adaptation.
+- **MIT — Trystan Sarrade, `Trystan-SA/product-engineer-skills`, commit `5e0534c97f29b82a5e2077000eb1cb8732f03296`:** `skills/feature-brief/SKILL.md` → `feature-brief`; `skills/user-interviews/SKILL.md` → `user-interviews`; `skills/unhappy-paths/SKILL.md` → `unhappy-paths`. Verbatim source snapshots and `LICENSE` are under `third_party/product-engineer-skills/`; all examples are synthetic and contain no participant data.
+- **Apache-2.0 — theMobiusStrip, `theMobiusStrip/agentic-security-playbooks`, commit `cbd49f8467d55c480e1ba20a101c15b57508f912`:** `agentic-security-playbook.md` → `agent-safety-review`. Verbatim snapshot and `LICENSE` are under `third_party/agentic-security-playbooks/`; the fixture renders instruction-like content as untrusted data and does not execute it.
+
+The adapted sample IDs are `accessibility-audit`, `security-review`, `context-map`, `feature-brief`, `user-interviews`, `unhappy-paths`, `qa-test-plan`, `seo-blog-intro`, `seo-fact-check`, and `agent-safety-review` (10 upstream files).
