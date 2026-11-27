@@ -104,6 +104,22 @@
     "outcomeLedger.effectReceiptReplay": {
       "maxMeanMs": 0.15,
       "maxP95Ms": 0.35
+    },
+    "perf.fanOut.8_items.1_workers": {
+      "maxMeanMs": 2,
+      "maxP95Ms": 5
+    },
+    "perf.fanOut.8_items.2_workers": {
+      "maxMeanMs": 2,
+      "maxP95Ms": 5
+    },
+    "perf.fanOut.8_items.4_workers": {
+      "maxMeanMs": 2,
+      "maxP95Ms": 5
+    },
+    "perf.fanOut.8_items.8_workers": {
+      "maxMeanMs": 2,
+      "maxP95Ms": 5
     }
   }
 }

@@ -3,6 +3,11 @@
 /**
  * Clock interface compatible with SystemClock, performance.now(), and deterministic FakeClock.
  */
+const settledAbort = Object.freeze(new DOMException("Tool operation settled", "AbortError"));
+// Successful tool completion cancels its timer; reuse only this internal reason.
+const abortError = (signal?: AbortSignal) => signal?.reason === settledAbort
+  ? settledAbort : new DOMException("Aborted", "AbortError");
+
 export interface PerfClock {
   nowMs(): number;
   sleep(ms: number, signal?: AbortSignal, opts?: { unref?: boolean }): Promise<void>;
@@ -17,7 +22,7 @@ export class HighResSystemClock implements PerfClock {
     if (ms <= 0) return Promise.resolve();
     return new Promise<void>((resolve, reject) => {
       if (signal?.aborted) {
-        reject(new DOMException("Aborted", "AbortError"));
+        reject(abortError(signal));
         return;
       }
       const timer = setTimeout(() => {
@@ -29,7 +34,7 @@ export class HighResSystemClock implements PerfClock {
       }
       const onAbort = () => {
         clearTimeout(timer);
-        reject(new DOMException("Aborted", "AbortError"));
+        reject(abortError(signal));
       };
       signal?.addEventListener("abort", onAbort, { once: true });
     });
@@ -90,7 +95,7 @@ export class FakePerfClock implements PerfClock {
 
   sleep(ms: number, signal?: AbortSignal, opts?: { unref?: boolean }): Promise<void> {
     if (signal?.aborted) {
-      return Promise.reject(new DOMException("Aborted", "AbortError"));
+      return Promise.reject(abortError(signal));
     }
     const clamped = Math.max(0, ms);
     return new Promise<void>((resolve, reject) => {
@@ -107,7 +112,7 @@ export class FakePerfClock implements PerfClock {
         const onAbort = () => {
           const idx = this.timers.findIndex((t) => t.id === id);
           if (idx !== -1) this.timers.splice(idx, 1);
-          reject(new DOMException("Aborted", "AbortError"));
+          reject(abortError(signal));
         };
         entry.onAbort = onAbort;
         signal.addEventListener("abort", onAbort, { once: true });
@@ -201,7 +206,7 @@ export class ConcurrencyLimiter {
 
   private acquire(signal?: AbortSignal): Promise<void> {
     if (signal?.aborted) {
-      return Promise.reject(new DOMException("Aborted", "AbortError"));
+      return Promise.reject(abortError(signal));
     }
     if (this.active < this.concurrency) {
       this.active += 1;
@@ -232,7 +237,7 @@ export class ConcurrencyLimiter {
         const onAbort = () => {
           const idx = this.queue.indexOf(waiter);
           if (idx !== -1) this.queue.splice(idx, 1);
-          reject(new DOMException("Aborted", "AbortError"));
+          reject(abortError(signal));
         };
         waiter.onAbort = onAbort;
         signal.addEventListener("abort", onAbort, { once: true });
@@ -313,7 +318,7 @@ export async function runParallelTools<T = unknown>(
           try {
             const value = await task.execute({ signal: controller.signal });
             cleanup();
-            if (!controller.signal.aborted) controller.abort();
+            if (!controller.signal.aborted) controller.abort(settledAbort);
             return {
               id: task.id,
               toolName: task.toolName,
@@ -323,7 +328,7 @@ export async function runParallelTools<T = unknown>(
             };
           } catch (err) {
             cleanup();
-            if (!controller.signal.aborted) controller.abort();
+            if (!controller.signal.aborted) controller.abort(settledAbort);
             const durationMs = Math.max(0, clock.nowMs() - start);
             if (timedOut) {
               return {

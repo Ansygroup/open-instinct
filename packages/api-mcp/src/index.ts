@@ -29,7 +29,7 @@ export interface CatalogOptions {
 }
 export interface CatalogRequest {
   readonly method: string; readonly path: string; readonly remoteAddress: string;
-  readonly host: string; readonly authorization?: string; readonly ownerToken?: string; readonly origin?: string; readonly body?: string;
+  readonly host: string; readonly authorization?: string; readonly ownerToken?: string; readonly origin?: string; readonly ifNoneMatch?: string; readonly body?: string;
 }
 export interface CatalogResponse { readonly status: number; readonly body?: unknown; readonly contentType?: string; readonly headers?: Readonly<Record<string, string>> }
 export type CatalogHandler = (req: CatalogRequest) => CatalogResponse;
@@ -39,6 +39,7 @@ export function createCatalog(tools: readonly ToolInfo[], token = PLACEHOLDER_BE
   if (!token || /\s/.test(token)) throw new Error("Invalid local token setting");
   const expected = createHash("sha256").update(`Bearer ${token}`).digest();
   const snapshot = structuredClone(tools);
+  let lastView: { body: string; etag: string } | undefined;
   return (req) => {
     const network = options.network;
     const trusted = network
@@ -54,7 +55,12 @@ export function createCatalog(tools: readonly ToolInfo[], token = PLACEHOLDER_BE
     }
     if (req.method === "GET" && req.path === "/tools") return { status: 200, body: { tools: structuredClone(snapshot) } };
     if (req.method === "GET" && req.path === "/console/state" && options.snapshot) {
-      return { status: 200, body: options.snapshot() };
+      const current = options.snapshot();
+      const body = JSON.stringify(current);
+      if (!lastView || lastView.body !== body) lastView = { body, etag: `W/"${createHash("sha256").update(body).digest("base64url")}"` };
+      const headers = { etag: lastView.etag };
+      if (req.ifNoneMatch === lastView.etag) return { status: 304, headers };
+      return { status: 200, body: current, headers };
     }
     if (req.method === "POST" && (req.path === "/owner/challenge" || req.path === "/owner/decision")) {
       if (!options.ownerDecisions) return { status: 404 };
@@ -113,7 +119,7 @@ function listener(handle: CatalogHandler, loopback: boolean): RequestListener {
         chunks.push(bytes);
       }
       const result = handle({ method: req.method ?? "", path: req.url ?? "", remoteAddress: req.socket.remoteAddress ?? "",
-        host: req.headers.host ?? "", authorization: req.headers.authorization, origin: req.headers.origin, ownerToken: typeof req.headers["x-oi-owner-token"] === "string" ? req.headers["x-oi-owner-token"] : undefined,
+        host: req.headers.host ?? "", authorization: req.headers.authorization, origin: req.headers.origin, ifNoneMatch: typeof req.headers["if-none-match"] === "string" ? req.headers["if-none-match"] : undefined, ownerToken: typeof req.headers["x-oi-owner-token"] === "string" ? req.headers["x-oi-owner-token"] : undefined,
         body: Buffer.concat(chunks).toString("utf8") });
       res.writeHead(result.status, { "content-type": result.contentType ?? "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", ...result.headers });
       res.end(result.body === undefined ? undefined : result.contentType && typeof result.body === "string" ? result.body : JSON.stringify(result.body));

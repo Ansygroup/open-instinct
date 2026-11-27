@@ -19,6 +19,7 @@ function parseSnapshot(value: unknown): ConsoleState {
 export class ApiConsolePort implements ConsolePort {
   #state: ConsoleState = empty;
   #fingerprint?: string;
+  #etag?: string;
   readonly #listeners = new Set<Observer>();
   #timer?: ReturnType<typeof setInterval>;
   #active?: Promise<void>;
@@ -79,11 +80,13 @@ export class ApiConsolePort implements ConsolePort {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5_000);
     try {
-      const response = await this.#request(`${this.#base}/console/state`, { headers: { authorization: `Bearer ${this.options.bearer}` }, signal: controller.signal,
+      const response = await this.#request(`${this.#base}/console/state`, { headers: { authorization: `Bearer ${this.options.bearer}`, ...(this.#etag ? { "if-none-match": this.#etag } : {}) }, signal: controller.signal,
         redirect: "error", cache: "no-store", credentials: "omit" });
+      if (response.status === 304 && this.#etag) return;
       if (!response.ok) throw new Error(`Console request failed (${response.status})`);
       const parsed = { ...parseSnapshot(await response.json()), ownerActions: Boolean(this.options.ownerToken) };
-      const fingerprint = JSON.stringify(parsed);
+      this.#etag = response.headers.get("etag") ?? undefined;
+      const fingerprint = this.#etag ?? JSON.stringify(parsed);
       if (fingerprint === this.#fingerprint) return;
       this.#fingerprint = fingerprint;
       this.#state = parsed;

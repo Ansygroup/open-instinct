@@ -20,6 +20,7 @@ import {
   BackpressureStream,
   evaluateBenchBudgets,
   FakePerfClock,
+  fanOutWithPartialResults,
   MicroBench,
   runParallelTools,
   TtlCache,
@@ -44,8 +45,7 @@ import { loadSkillPlugin, skillSignaturePayload } from "../packages/plugin-skill
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_BUDGET_PATH = path.join(REPO_ROOT, "bench", "budgets.json");
 
-export async function runCoreBenchSuite() {
-  const bench = new MicroBench({ iterations: 80, warmupIterations: 15 });
+export async function runCoreBenchSuite(bench = new MicroBench({ iterations: 80, warmupIterations: 15 })) {
 
   // 1. TtlCache hit latency (200 samples + 40 warmup to stabilize JIT before measuring p95/p99)
   const cache = new TtlCache({ maxEntries: 512, defaultTtlMs: 60_000 });
@@ -83,6 +83,18 @@ export async function runCoreBenchSuite() {
     },
     { iterations: 40, warmupIterations: 8 },
   );
+
+  for (const workers of [1, 2, 4, 8]) {
+    bench.add(`perf.fanOut.8_items.${workers}_workers`, async () => {
+      const clock = new FakePerfClock(0);
+      const branches = Array.from({ length: 8 }, (_, i) => ({ branchId: `fixture-${i}`, timeoutMs: 200,
+        run: async ({ signal }) => { await clock.sleep(50, signal); return i; } }));
+      const result = await fanOutWithPartialResults(branches, { concurrency: workers, clock });
+      if (result.wallTimeMs !== Math.ceil(8 / workers) * 50 || result.succeeded.length !== 8 || result.ordered.some((r, i) => !r.ok || r.value !== i)) {
+        throw new Error(`Fan-out fixture failed at ${workers} workers: ${result.wallTimeMs}ms`);
+      }
+    }, { iterations: 60, warmupIterations: 16 });
+  }
 
   // 3. BackpressureStream 256-token throughput with highWaterMark=16
   bench.add(
@@ -257,8 +269,8 @@ export async function runCoreBenchSuite() {
 
   const snapshotTransport = new MockCatalogTransport(createCatalog([], PLACEHOLDER_BEARER, { snapshot: () => view }));
   const consolePort = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async (url, opts) => {
-    const reply = snapshotTransport.request({ method: "GET", path: url, authorization: opts.headers.authorization });
-    return Response.json(reply.body, { status: reply.status });
+    const reply = snapshotTransport.request({ method: "GET", path: url, authorization: opts.headers.authorization, ifNoneMatch: opts.headers["if-none-match"] });
+    return reply.status === 304 ? new Response(null, { status: 304, headers: reply.headers }) : Response.json(reply.body, { status: reply.status, headers: reply.headers });
   } });
   bench.add("webConsole.refresh.20_agents", () => consolePort.refresh());
 

@@ -19,7 +19,12 @@ it("serves REST, MCP and console snapshots on an ephemeral loopback socket only"
     const base = `http://127.0.0.1:${address.port}`;
     const auth = { authorization: `Bearer ${PLACEHOLDER_BEARER}` };
     expect(await (await fetch(`${base}/tools`, { headers: auth })).json()).toEqual({ tools: [] });
-    expect(await (await fetch(`${base}/console/state`, { headers: auth })).json()).toEqual(snapshot);
+    const view = await fetch(`${base}/console/state`, { headers: auth });
+    expect(await view.json()).toEqual(snapshot);
+    const etag = view.headers.get("etag")!;
+    expect(etag).toBeTruthy();
+    expect((await fetch(`${base}/console/state`, { headers: { ...auth, "if-none-match": etag } })).status).toBe(304);
+    expect((await fetch(`${base}/console/state`, { headers: { "if-none-match": etag } })).status).toBe(401);
     expect(await (await fetch(`${base}/mcp`, { method: "POST", headers: auth, body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' })).json()).toMatchObject({ result: { tools: [] } });
     expect((await fetch(`${base}/tools`)).status).toBe(401);
     expect((await fetch(`${base}/tools`, { headers: { ...auth, origin: "https://foreign.invalid" } })).status).toBe(403);

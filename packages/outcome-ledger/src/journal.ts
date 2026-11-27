@@ -1,7 +1,7 @@
 // Copyright (c) the project owner
 import { createHash, randomUUID } from "node:crypto";
 import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import type { WakeEffectRecord } from "./wake-effects.js";
 import type { OutcomeTaskRecord } from "./ledger.js";
 import type { OwnerPolicyAuditEntry } from "@open-instinct/owner-policy";
@@ -29,10 +29,10 @@ export class JsonlOutcomeJournal implements OutcomeJournal {
     mkdirSync(this.#blobs, { mode: 0o700, recursive: true });
     this.#seq = this.#validatedFiles().length;
   }
-  #files() { return readdirSync(this.directory).filter(name => segment.test(name)).sort(); }
+  #files(names = readdirSync(this.directory)) { return names.filter(name => segment.test(name)).sort(); }
   #name(seq: number) { return `${String(seq).padStart(12, "0")}.jsonl`; }
-  #validatedFiles() {
-    const files = this.#files();
+  #validatedFiles(names?: string[]) {
+    const files = this.#files(names);
     for (const [i, name] of files.entries()) if (name !== this.#name(i + 1)) throw new Error("Journal sequence gap");
     return files;
   }
@@ -42,10 +42,11 @@ export class JsonlOutcomeJournal implements OutcomeJournal {
     try { return operation(); } finally { rmdirSync(this.#lock); }
   }
   *replay(options: { full?: boolean } = {}): Iterable<JournalRow> {
-    const files = this.#validatedFiles();
+    const names = readdirSync(this.directory);
+    const files = this.#validatedFiles(names);
     let after = 0;
     if (!options.full) {
-      const checkpoint = readdirSync(this.directory).filter(name => /^snapshot-\d{12}\.json$/.test(name)).sort().at(-1);
+      const checkpoint = names.filter(name => /^snapshot-\d{12}\.json$/.test(name)).sort().at(-1);
       if (checkpoint) {
         after = Number(checkpoint.slice(9, 21));
         const decoded = this.#decode(readFileSync(join(this.directory, checkpoint), "utf8"));
@@ -54,8 +55,11 @@ export class JsonlOutcomeJournal implements OutcomeJournal {
         for (const row of snapshot.rows) yield this.#validate(row);
       }
     }
+    // Segment names are validated above; normalize the common prefix once.
+    const dir = join(this.directory, ".");
+    const segmentPath = dir.endsWith(sep) ? dir : dir + sep;
     for (let i = after; i < files.length; i++) {
-      const text = readFileSync(join(this.directory, files[i]!), "utf8");
+      const text = readFileSync(segmentPath + files[i]!, "utf8");
       if (!text.endsWith("\n")) throw new Error("Incomplete committed journal segment");
       const lineEnd = text.indexOf("\n");
       const envelope = JSON.parse(text.slice(0, lineEnd));
