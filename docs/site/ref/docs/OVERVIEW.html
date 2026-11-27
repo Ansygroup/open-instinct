@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Open Instinct Super: what you can try today</title><style>:root{color-scheme:light;font:16px/1.66 system-ui;color:#13223b;background:#f3f5fa}body{margin:0}.bar{background:#142b49;color:white}.bar>div{max-width:76rem;margin:auto;padding:1.15rem 1.5rem}.bar strong{letter-spacing:.02em;font-size:1.3rem}.bar p{margin:.35rem 0}.bar select{font:inherit;margin-inline-start:.5rem}.bar nav{display:flex;gap:.7rem 1.3rem;flex-wrap:wrap;margin-top:.7rem}.bar a{color:#e1f2ff}.bar a[aria-current]{font-weight:bold;text-decoration-thickness:3px}article{max-width:74rem;margin:1.5rem auto;padding:1.4rem 1.6rem;background:white;border:1px solid #e0e6ef;border-radius:.65rem}h1,h2,h3{line-height:1.2}pre,.table{overflow:auto}pre{padding:1rem;background:#eef3fb;border-radius:.4rem}code{color:#284568;overflow-wrap:anywhere}table{border-collapse:collapse;width:100%;font-size:.9rem}th,td{text-align:start;padding:.4rem .55rem;border-bottom:1px solid #dce5f1;vertical-align:top}th{background:#edf2fb}a{color:#194f9a}blockquote{border-inline-start:.25rem solid #6991c4;margin-inline:0;padding-inline:1rem}footer{max-width:74rem;margin:1rem auto;padding:0 1.5rem;color:#54637a}</style></head><body><header class="bar"><div><strong>Open Instinct Super</strong><p><label><span id="language-label">Language</span><select aria-labelledby="language-label"><option value="en">en</option><option value="ar">ar</option><option value="es">es</option><option value="fr">fr</option><option value="hi">hi</option><option value="pt">pt</option><option value="de">de</option></select></label></p><nav aria-label="Navigation"><a data-nav="0" href="../../index.html">Quickstart</a><a data-nav="1" href="OWNER-POLICY.html">Owner policy</a><a data-nav="2" href="ROUND-6-LOCAL-CHECKS.html">Local checks</a><a data-nav="3" href="SUPER-ROADMAP.html">Roadmap</a><a data-nav="4" href="LIVE-EVAL-PLAN.html">Live eval plan</a></nav></div></header><article lang="en" dir="ltr">
+<h1 id="open-instinct-super-what-you-can-try-today">Open Instinct Super: what you can try today</h1>
+<p>Open Instinct Super is a local workbench for running and reviewing assistant tasks. It can show what a task did, record its result and evidence, and ask the owner to decide when a rule calls for it. The packaged demo uses made-up tasks and responses. It does not contact a model, make a phone call, or connect an account. The wider repository includes upstream integrations; their presence does not mean the demo uses them or that Round 7 verified them.</p>
+<h2 id="how-it-fits-together">How it fits together</h2>
+<pre><code>Owner --&gt; Local console --&gt; Local API --&gt; Owner policy
+                                |              |
+                                v              v
+                             Task runner --&gt; Fake model / tools
+                                |
+                                v
+                   Event log + task journal --&gt; Replay and evaluation</code></pre>
+<p>The owner can watch a task in the console and review a pending decision. Optional owner gates are off by default, while task records, verification, and audit remain on. A task-specific verification waiver is possible and is recorded. External adapters stay off unless deliberately configured; live evaluation stays off.</p>
+<h2 id="what-the-checks-actually-show">What the checks actually show</h2>
+<div class="table"><table><thead><tr><th>Capability</th><th>Built</th><th>Tested with fakes or locally</th><th>Proven live</th></tr></thead><tbody>
+<tr><td>Task runs, owner rules and outcome records</td><td>Yes</td><td>Fake tasks, replay, and owner decision tests</td><td>None</td></tr>
+<tr><td>Plugin publisher checks</td><td>Yes</td><td>Temporary signing keys; tests for altered files, old versions and revoked keys</td><td>None</td></tr>
+<tr><td>Live-evaluation safeguards</td><td>Local controls only</td><td>Consent, redaction, stop rules and withdrawal with made-up data</td><td>None</td></tr>
+<tr><td>Retrying an external action without duplicating it</td><td>Reference receiver only</td><td>Local receiver: lost reply, retry, restart and conflicting payload</td><td>None</td></tr>
+<tr><td>Packaged console</td><td>Yes</td><td>Local API and simulated page events; no browser run or screenshots</td><td>None</td></tr>
+<tr><td>Journal failure and recovery</td><td>Yes</td><td>Temporary directories, simulated disk-full and a recovery drill on a copy</td><td>None</td></tr>
+<tr><td>Model, speech and phone integrations</td><td>Model/speech adapters and a phone-provider interface</td><td>Fake model/speech responses and simulated calls only</td><td>None</td></tr>
+</tbody></table></div>
+<p>Start with the <a href="../../index.html">quickstart</a>. The <a href="ROUND-7-LOCAL-CHECKS.html">local checks</a> explain how to run the owner browser script and journal drill. The <a href="ROUND-7-PERFORMANCE.html">performance report</a> shows the measured fixture numbers. On the available Node 20.20.2, 341 tests passed across 15 packages and 30 benchmark checks passed. The strict gate requires Node 22.19 or later and stopped before running checks on this machine.</p>
+<h2 id="packages-in-this-repository">Packages in this repository</h2>
+<div class="table"><table><thead><tr><th>Package</th><th>What it does</th></tr></thead><tbody>
+<tr><td><code>agent-orchestra</code></td><td>Runs tasks with one or more agents and records the steps so a run can be replayed.</td></tr>
+<tr><td><code>ample</code></td><td>Upstream tool for publishing workspace apps through Ample.</td></tr>
+<tr><td><code>api-mcp</code></td><td>Serves the local tool list, console state and authenticated owner decisions.</td></tr>
+<tr><td><code>apps</code></td><td>Upstream bridge to connected apps through Composio.</td></tr>
+<tr><td><code>arabic-ux</code></td><td>Keeps older Arabic language helpers working with the shared language package.</td></tr>
+<tr><td><code>atomicmail</code></td><td>Upstream connector for a hosted agent inbox.</td></tr>
+<tr><td><code>cli</code></td><td>Upstream command-line tool for creating, connecting and managing agents.</td></tr>
+<tr><td><code>computer</code></td><td>Upstream bridge to desktop controls.</td></tr>
+<tr><td><code>context</code></td><td>Upstream connection for live web answers.</td></tr>
+<tr><td><code>core</code></td><td>Upstream assistant runtime for prompts, tools, memory and schedules.</td></tr>
+<tr><td><code>eval-harness</code></td><td>Compares recorded runs and supplies local safeguards for a possible future evaluation.</td></tr>
+<tr><td><code>gateway</code></td><td>Upstream relay that routes messages to hosted agents.</td></tr>
+<tr><td><code>http-adapters</code></td><td>Optional model and speech connections, plus the agreed shape of a phone provider connection.</td></tr>
+<tr><td><code>inkbox</code></td><td>Upstream bridge for identities and messages through Inkbox.</td></tr>
+<tr><td><code>keenable</code></td><td>Upstream tool for web search and page retrieval.</td></tr>
+<tr><td><code>language-ux</code></td><td>Detects language and interprets date, time and approval phrases.</td></tr>
+<tr><td><code>memory-evolve</code></td><td>Stores and updates remembered facts and preferences, giving owner corrections priority.</td></tr>
+<tr><td><code>network</code></td><td>Handles trusted contacts, invitations and permissions between assistants.</td></tr>
+<tr><td><code>outcome-ledger</code></td><td>Records task outcomes, evidence, follow-ups and receipts in a replayable journal.</td></tr>
+<tr><td><code>owner-policy</code></td><td>Lets the owner manage permissions, temporary rules, trusted publishers and audit history.</td></tr>
+<tr><td><code>payments</code></td><td>Upstream wallet package, untouched by this work and not exercised.</td></tr>
+<tr><td><code>perf</code></td><td>Runs work in parallel, handles fast-moving streams and measures fixture speed.</td></tr>
+<tr><td><code>plugin-skills</code></td><td>Loads versioned skill descriptions and checks publisher signatures when required.</td></tr>
+<tr><td><code>regret-model</code></td><td>Uses past approvals and corrections to estimate possible objections; automatic thresholds are off by default.</td></tr>
+<tr><td><code>server</code></td><td>Upstream assistant process for chat, scheduling and incoming messages.</td></tr>
+<tr><td><code>skill-lab</code></td><td>Compares skill versions offline and records the owner&#39;s promotion decision.</td></tr>
+<tr><td><code>super-cli</code></td><td>Starts and checks the local demo without a real account or provider.</td></tr>
+<tr><td><code>tool-runtime</code></td><td>Defines controlled browser and command interfaces and supplies mock implementations.</td></tr>
+<tr><td><code>voice-telephony</code></td><td>Defines call, consent and safety rules; the demo uses simulated call handling.</td></tr>
+<tr><td><code>web-console</code></td><td>Shows task activity, pending approvals and permissions in the browser.</td></tr>
+<tr><td><code>whatsapp</code></td><td>Upstream WhatsApp connector for a linked device.</td></tr>
+</tbody></table></div>
+<h2 id="what-is-still-missing">What is still missing</h2>
+<ul>
+<li>A run on supported Node and an actual browser check of the packaged demo. The simulated page test cannot catch layout, accessibility, or browser-only failures.</li>
+<li>Host-managed consent, retention, deletion and stop enforcement. The evaluation controls are in memory and made-up data is not proof that the redaction rules will catch every identifier.</li>
+<li>Supported-filesystem recovery evidence, an owner backup procedure and durable replay of the publisher trust history. A forced shutdown can leave a journal lock behind; fast checkpoint replay does not recheck older segments.</li>
+<li>Service-by-service evidence that a real destination honors repeat keys. A retrying client alone cannot guarantee an action happened only once.</li>
+<li>A standalone offline release, production authentication and a provider readiness review. Keep the demo on the same machine and do not expose it to the internet.</li>
+</ul>
+</article><footer>Documentation is in English. The language selector changes navigation labels only.</footer><script>const labels={"en":["Quickstart","Owner policy","Local checks","Roadmap","Live eval plan","Navigation","Language"],"ar":["البدء السريع","سياسة المالك","الفحوصات المحلية","خارطة الطريق","خطة التقييم","التنقل","اللغة"],"es":["Inicio rápido","Política del propietario","Comprobaciones locales","Hoja de ruta","Plan de evaluación","Navegación","Idioma"],"fr":["Démarrage rapide","Politique du propriétaire","Vérifications locales","Feuille de route","Plan d’évaluation","Navigation","Langue"],"hi":["त्वरित शुरुआत","स्वामी नीति","स्थानीय जाँच","कार्ययोजना","मूल्यांकन योजना","नेविगेशन","भाषा"],"pt":["Início rápido","Política do proprietário","Verificações locais","Roteiro","Plano de avaliação","Navegação","Idioma"],"de":["Schnellstart","Eigentümerrichtlinie","Lokale Prüfungen","Fahrplan","Evaluierungsplan","Navigation","Sprache"]};const s=document.querySelector('select');const n=document.querySelector('nav');const b=document.querySelector('.bar');function apply(lang){if(!Object.hasOwn(labels,lang))lang='en';s.value=lang;const t=labels[lang];b.lang=lang;b.dir=lang==='ar'?'rtl':'ltr';n.setAttribute('aria-label',t[5]);document.querySelector('#language-label').textContent=t[6];for(const a of document.querySelectorAll('[data-nav]')){a.textContent=t[Number(a.dataset.nav)];const url=new URL(a.href);url.searchParams.set('nav',lang);a.href=url.href}}apply(new URL(location.href).searchParams.get('nav')||'en');s.addEventListener('change',()=>{apply(s.value);const url=new URL(location.href);url.searchParams.set('nav',s.value);try{history.replaceState(null,'',url)}catch{}});</script></body></html>

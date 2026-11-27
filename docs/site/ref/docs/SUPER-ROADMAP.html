@@ -214,12 +214,23 @@
 <tr><td><code>plugin-skills</code>: load one version from three files</td><td>0.1423</td><td>0.2418</td></tr>
 </tbody></table></div>
 <p><strong>Known limits:</strong> Journal-local effects are exactly once under the single-writer contract. For external effects, callers must prove the destination atomically commits the effect with the same idempotency key; an arbitrary provider callback cannot provide that guarantee. Fast replay validates the chosen snapshot and tail; use full replay to rescan older segment contents. Hashes detect corruption but do not authenticate the local writer. Skill decisions with a recorded playbook restore it; legacy audit rows without a playbook restore the decision when the original draft is supplied. Outstanding owner challenges expire or are invalidated at restart. A consumed challenge does not roll back a separate skill commit or provide general multi-user authentication. Browser assets and API routes were socket-tested on loopback but not end-to-end in a browser or outside loopback. Plugin signing is a placeholder, not a trust claim. The local launcher is not a live deployment or a standalone install artifact.</p>
-<h2 id="round-7-plan">Round 7 Plan</h2>
+<h2 id="round-7-status-implemented-locally-fixture-evidence-only">Round 7 Status — implemented locally, fixture evidence only</h2>
 <ol>
-<li><strong>Validate the actual runtime and browser.</strong> Run the strict gate on supported Node; add a packaged browser smoke test and a recovery drill on the target filesystem, including backup, stale-lock recovery, and snapshot verification.</li>
-<li><strong>Prove effect contracts before connecting providers.</strong> Require a testable destination idempotency contract, retention guidance for effect keys, and reconciliations for ambiguous responses. Keep unsupported write and telephony ports off.</li>
-<li><strong>Implement pilot controls before enrolling anyone.</strong> Add authenticated opt-in, consent and withdrawal, scope checks, local redaction review, and independent shadow cost limits. If those gates pass, run the smallest read-only paired pilot from the design; do not broaden scope on benchmark results alone.</li>
-<li><strong>Prepare distribution and plugin trust.</strong> Produce a reproducible offline bundle with a versioned manifest, verify publisher signatures before trusting external plugin packages, and add rollback for any version promoted by the owner.</li>
+<li><strong>Publisher trust:</strong> Node Ed25519 checks bind the manifest and entry/test bytes. Owner approval, revocation and the accepted version floor are audited; unsigned skills are fixture-only by default. Temporary-key tests cover tampering, downgrade and revocation.</li>
+<li><strong>Evaluation safeguards:</strong> Added local consent, field redaction, withdrawal and stop rules. No live run. The host must authenticate consent and enforce stops and retention; the local gate alone does not do that.</li>
+<li><strong>External idempotency:</strong> The <a href="EXTERNAL-IDEMPOTENCY.html">receiver contract</a> and loopback implementation exercise atomic receipt replay, lost replies and same-key/different-payload rejection. No provider call was made.</li>
+<li><strong>Console:</strong> The browser was unavailable. A small simulated-page test passed; the <a href="ROUND-7-LOCAL-CHECKS.html">owner browser script instructions</a> are ready. No screenshots or browser pass.</li>
+<li><strong>Recovery:</strong> Tests covered writer exclusion, incomplete and misplaced segments, and disk-full simulation. The recovery drill restored and appended to a verified copy. Host-filesystem crash behavior remains unproven.</li>
+<li><strong>Performance:</strong> Profiled five fixture workloads, checked fake fan-out at 1/2/4/8 workers and measured retained heap for long event logs. <a href="ROUND-7-PERFORMANCE.html">Measured results and limitations</a>.</li>
+<li><strong>Documentation:</strong> The <a href="OVERVIEW.html">plain-English overview</a> separates what is built, what was checked locally and what has no live evidence.</li>
+</ol>
+<p>On Node v20.20.2, 341 scoped tests across 15 packages and all 30 fixture budget checks passed. The strict runtime gate requires Node 22.19 or later and stopped before running its suites. No push, deployment or live evaluation.</p>
+<h2 id="round-8-plan">Round 8 Plan</h2>
+<ol>
+<li><strong>Close the evidence gap first.</strong> On an owner machine with supported Node and a preinstalled browser, run the strict gate and packaged console smoke test. Check keyboard access, owner decisions and screenshots. Run the recovery drill on the intended filesystem; document backup verification and stale-lock handling.</li>
+<li><strong>Harden persistence and release.</strong> Verify durable publisher audit replay and safe recovery; define event-log retention and resource limits. Build a reproducible offline bundle and verify it on a clean machine.</li>
+<li><strong>Make evaluation controls enforceable by the host.</strong> Add authenticated consent, durable withdrawal and deletion, periodic budget/expiry checks, and auditable cancellation. Keep evaluation disabled and rehearse all cases with fixtures before asking the owner to approve any live pilot.</li>
+<li><strong>Keep provider effects disabled until ready.</strong> Validate receipt retention, reconciliation and duplicate-effect handling using destination test doubles. Do not enable telephony or write providers based on loopback tests.</li>
 </ol>
 <hr>
 <h2 id="prior-art-and-ideas">Prior Art and Ideas</h2>

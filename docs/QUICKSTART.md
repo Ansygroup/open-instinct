@@ -1,5 +1,7 @@
 # Open Instinct Super quickstart
 
+New here? Start with the [plain-English overview](OVERVIEW.md).
+
 This is a local workspace distribution. The launcher serves a same-origin browser console and API on `127.0.0.1`. It never starts real providers or invokes a tool. Do not publish or proxy the fixture listener.
 
 ## Prepare the workspace

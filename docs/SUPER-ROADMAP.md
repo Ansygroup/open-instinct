@@ -217,12 +217,24 @@
 
 **Known limits:** Journal-local effects are exactly once under the single-writer contract. For external effects, callers must prove the destination atomically commits the effect with the same idempotency key; an arbitrary provider callback cannot provide that guarantee. Fast replay validates the chosen snapshot and tail; use full replay to rescan older segment contents. Hashes detect corruption but do not authenticate the local writer. Skill decisions with a recorded playbook restore it; legacy audit rows without a playbook restore the decision when the original draft is supplied. Outstanding owner challenges expire or are invalidated at restart. A consumed challenge does not roll back a separate skill commit or provide general multi-user authentication. Browser assets and API routes were socket-tested on loopback but not end-to-end in a browser or outside loopback. Plugin signing is a placeholder, not a trust claim. The local launcher is not a live deployment or a standalone install artifact.
 
-## Round 7 Plan
+## Round 7 Status — implemented locally, fixture evidence only
 
-1. **Validate the actual runtime and browser.** Run the strict gate on supported Node; add a packaged browser smoke test and a recovery drill on the target filesystem, including backup, stale-lock recovery, and snapshot verification.
-2. **Prove effect contracts before connecting providers.** Require a testable destination idempotency contract, retention guidance for effect keys, and reconciliations for ambiguous responses. Keep unsupported write and telephony ports off.
-3. **Implement pilot controls before enrolling anyone.** Add authenticated opt-in, consent and withdrawal, scope checks, local redaction review, and independent shadow cost limits. If those gates pass, run the smallest read-only paired pilot from the design; do not broaden scope on benchmark results alone.
-4. **Prepare distribution and plugin trust.** Produce a reproducible offline bundle with a versioned manifest, verify publisher signatures before trusting external plugin packages, and add rollback for any version promoted by the owner.
+1. **Publisher trust:** Node Ed25519 checks bind the manifest and entry/test bytes. Owner approval, revocation and the accepted version floor are audited; unsigned skills are fixture-only by default. Temporary-key tests cover tampering, downgrade and revocation.
+2. **Evaluation safeguards:** Added local consent, field redaction, withdrawal and stop rules. No live run. The host must authenticate consent and enforce stops and retention; the local gate alone does not do that.
+3. **External idempotency:** The [receiver contract](EXTERNAL-IDEMPOTENCY.md) and loopback implementation exercise atomic receipt replay, lost replies and same-key/different-payload rejection. No provider call was made.
+4. **Console:** The browser was unavailable. A small simulated-page test passed; the [owner browser script instructions](ROUND-7-LOCAL-CHECKS.md) are ready. No screenshots or browser pass.
+5. **Recovery:** Tests covered writer exclusion, incomplete and misplaced segments, and disk-full simulation. The recovery drill restored and appended to a verified copy. Host-filesystem crash behavior remains unproven.
+6. **Performance:** Profiled five fixture workloads, checked fake fan-out at 1/2/4/8 workers and measured retained heap for long event logs. [Measured results and limitations](ROUND-7-PERFORMANCE.md).
+7. **Documentation:** The [plain-English overview](OVERVIEW.md) separates what is built, what was checked locally and what has no live evidence.
+
+On Node v20.20.2, 341 scoped tests across 15 packages and all 30 fixture budget checks passed. The strict runtime gate requires Node 22.19 or later and stopped before running its suites. No push, deployment or live evaluation.
+
+## Round 8 Plan
+
+1. **Close the evidence gap first.** On an owner machine with supported Node and a preinstalled browser, run the strict gate and packaged console smoke test. Check keyboard access, owner decisions and screenshots. Run the recovery drill on the intended filesystem; document backup verification and stale-lock handling.
+2. **Harden persistence and release.** Verify durable publisher audit replay and safe recovery; define event-log retention and resource limits. Build a reproducible offline bundle and verify it on a clean machine.
+3. **Make evaluation controls enforceable by the host.** Add authenticated consent, durable withdrawal and deletion, periodic budget/expiry checks, and auditable cancellation. Keep evaluation disabled and rehearse all cases with fixtures before asking the owner to approve any live pilot.
+4. **Keep provider effects disabled until ready.** Validate receipt retention, reconciliation and duplicate-effect handling using destination test doubles. Do not enable telephony or write providers based on loopback tests.
 
 ---
 
