@@ -58,6 +58,27 @@ it("validates and renders a redacted outcome-ledger projection", async () => {
   expect(invalid.snapshot().ledger).toBeUndefined();
 });
 
+it("validates a bounded synthetic finance summary and rejects account-shaped additions", async () => {
+  const finance = { provenance: "synthetic-fixture", unit: "synthetic-unit", fixtureId: "ohlcv-trend-pullback", backtestStatus: "completed",
+    finalCash: 990, finalEquity: 1_010, maxDrawdown: 0.05, sharpe: 0.7, sortino: null, historicalVaR: 0.02, historicalCVaR: 0.04,
+    riskGatesPassed: true, positions: [{ assetId: "SIM-ALPHA", quantity: 2 }] };
+  const port = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async () => Response.json({ ...fixture, finance }) });
+  await port.refresh();
+  expect(port.snapshot().finance).toEqual(finance);
+  expect(renderConsole(port.snapshot())).toContain("Offline finance summary");
+  expect(renderConsole(port.snapshot())).toContain("SIM-ALPHA");
+
+  const invalid = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async () => Response.json({ ...fixture,
+    finance: { ...finance, liveAccountId: "must-not-be-projected" } }) });
+  await expect(invalid.refresh()).rejects.toThrow(/Invalid console snapshot/);
+  expect(invalid.snapshot().finance).toBeUndefined();
+
+  const unlistedFixture = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async () => Response.json({ ...fixture,
+    finance: { ...finance, fixtureId: "ohlcv-real-account" } }) });
+  await expect(unlistedFixture.refresh()).rejects.toThrow(/Invalid console snapshot/);
+  expect(unlistedFixture.snapshot().finance).toBeUndefined();
+});
+
 it("rejects malformed fixture payloads without replacing the last snapshot", async () => {
   const port = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async () => Response.json({ ...fixture, timeline: [null] }) });
   await expect(port.refresh()).rejects.toThrow(/Invalid console snapshot/);

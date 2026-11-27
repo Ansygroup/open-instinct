@@ -1,5 +1,5 @@
 // Copyright (c) the project owner
-import type { ConsoleLedgerItem } from "@open-instinct/api-mcp";
+import type { ConsoleFinanceSummary, ConsoleLedgerItem } from "@open-instinct/api-mcp";
 import type { ConsoleAction, ConsolePort, ConsoleState, ConsoleTraceNode } from "./index.js";
 
 type Observer = (state: ConsoleState) => void;
@@ -10,6 +10,7 @@ const TRACE_FIELDS = new Set(["spanId", "parentSpanId", "name", "kind", "branchI
 const LEDGER_STATES = new Set(["open", "in_progress", "done", "blocked", "failed"]);
 const LEDGER_EVIDENCE_KINDS = new Set(["test_output", "page_snapshot", "tool_receipt", "command_output", "external_confirmation"]);
 const LEDGER_FIELDS = new Set(["taskId", "state", "headlineResult", "blockerOrFailureDetail", "nextActionRecommended", "evidence"]);
+const FINANCE_FIXTURE_IDS = new Set(["ohlcv-trend-pullback", "ohlcv-gap-and-fade", "ohlcv-volatility-burst", "ohlcv-stale-zero-volume", "ohlcv-sparse-steps"]);
 function traceString(value: unknown, maxLength: number): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.length <= maxLength;
 }
@@ -83,6 +84,48 @@ function parseLedger(value: unknown): readonly ConsoleLedgerItem[] | undefined {
     });
   }));
 }
+function parseFinanceSummary(value: unknown): ConsoleFinanceSummary | undefined {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid console snapshot");
+  const row = value as Record<string, unknown>;
+  const fields = new Set(["provenance", "unit", "fixtureId", "backtestStatus", "finalCash", "finalEquity", "maxDrawdown", "sharpe", "sortino", "historicalVaR", "historicalCVaR", "riskGatesPassed", "positions"]);
+  if (Object.keys(row).some(key => !fields.has(key)) || row.provenance !== "synthetic-fixture" || row.unit !== "synthetic-unit") throw new Error("Invalid console snapshot");
+  if (row.fixtureId !== undefined && (typeof row.fixtureId !== "string" || !FINANCE_FIXTURE_IDS.has(row.fixtureId))) throw new Error("Invalid console snapshot");
+  if (row.backtestStatus !== undefined && row.backtestStatus !== "completed" && row.backtestStatus !== "blocked") throw new Error("Invalid console snapshot");
+  const numberField = (key: string, min: number, max: number, nullable = false): number | null | undefined => {
+    const item = row[key];
+    if (item === undefined) return undefined;
+    if (nullable && item === null) return null;
+    if (typeof item !== "number" || !Number.isFinite(item) || item < min || item > max) throw new Error("Invalid console snapshot");
+    return item;
+  };
+  const finalCash = numberField("finalCash", 0, 1e15) as number | undefined;
+  const finalEquity = numberField("finalEquity", 0, 1e15) as number | undefined;
+  const maxDrawdown = numberField("maxDrawdown", 0, 1) as number | undefined;
+  const sharpe = numberField("sharpe", -100, 100, true) as number | null | undefined;
+  const sortino = numberField("sortino", -100, 100, true) as number | null | undefined;
+  const historicalVaR = numberField("historicalVaR", 0, 1, true) as number | null | undefined;
+  const historicalCVaR = numberField("historicalCVaR", 0, 1, true) as number | null | undefined;
+  if (row.riskGatesPassed !== undefined && typeof row.riskGatesPassed !== "boolean") throw new Error("Invalid console snapshot");
+  let positions: ConsoleFinanceSummary["positions"];
+  if (row.positions !== undefined) {
+    if (!Array.isArray(row.positions) || row.positions.length > 100) throw new Error("Invalid console snapshot");
+    positions = Object.freeze(row.positions.map(position => {
+      if (!position || typeof position !== "object" || Array.isArray(position)) throw new Error("Invalid console snapshot");
+      const item = position as Record<string, unknown>;
+      if (Object.keys(item).some(key => key !== "assetId" && key !== "quantity") || typeof item.assetId !== "string" || !/^SIM-[A-Z0-9-]{1,31}$/.test(item.assetId) ||
+          !Number.isSafeInteger(item.quantity) || Number(item.quantity) < 1 || Number(item.quantity) > 1_000_000) throw new Error("Invalid console snapshot");
+      return Object.freeze({ assetId: item.assetId, quantity: Number(item.quantity) });
+    }));
+  }
+  return Object.freeze({ provenance: "synthetic-fixture", unit: "synthetic-unit",
+    ...(row.fixtureId === undefined ? {} : { fixtureId: row.fixtureId as string }),
+    ...(row.backtestStatus === undefined ? {} : { backtestStatus: row.backtestStatus as ConsoleFinanceSummary["backtestStatus"] }),
+    ...(finalCash === undefined ? {} : { finalCash }), ...(finalEquity === undefined ? {} : { finalEquity }),
+    ...(maxDrawdown === undefined ? {} : { maxDrawdown }), ...(sharpe === undefined ? {} : { sharpe }), ...(sortino === undefined ? {} : { sortino }),
+    ...(historicalVaR === undefined ? {} : { historicalVaR }), ...(historicalCVaR === undefined ? {} : { historicalCVaR }),
+    ...(row.riskGatesPassed === undefined ? {} : { riskGatesPassed: row.riskGatesPassed as boolean }), ...(positions === undefined ? {} : { positions }) });
+}
 function parseSnapshot(value: unknown): ConsoleState {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid console snapshot");
   const snapshot = value as Record<string, unknown>;
@@ -94,7 +137,9 @@ function parseSnapshot(value: unknown): ConsoleState {
   }
   const ledger = parseLedger(snapshot.ledger);
   const traceTree = parseTraceTree(snapshot.traceTree);
-  return { ...(value as ConsoleState), ...(ledger === undefined ? {} : { ledger }), ...(traceTree === undefined ? {} : { traceTree }), readOnly: true };
+  const finance = parseFinanceSummary(snapshot.finance);
+  return { ...(value as ConsoleState), ...(ledger === undefined ? {} : { ledger }), ...(traceTree === undefined ? {} : { traceTree }),
+    ...(finance === undefined ? {} : { finance }), readOnly: true };
 }
 
 /** Read-only live snapshot port. Prefer same-origin URLs in browser; no auth token is persisted. */

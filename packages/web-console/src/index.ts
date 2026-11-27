@@ -2,6 +2,7 @@
 export type Locale = "en" | "es" | "ar";
 import type { ConsoleLedgerItem, ConsoleSnapshot, ConsoleTraceSpan } from "@open-instinct/api-mcp";
 export type ConsoleTraceNode = ConsoleTraceSpan;
+export type { ConsoleFinanceSummary } from "@open-instinct/api-mcp";
 export type ConsoleState = ConsoleSnapshot & { readonly readOnly?: boolean; readonly ownerActions?: boolean; readonly connection?: "connecting" | "current" | "unavailable" };
 export type ConsoleAction = { kind: "chat"; text: string } |
   { kind: "approve" | "reject" | "revoke"; id: string; targetType?: "approval" | "skill" };
@@ -66,13 +67,15 @@ export function renderInbox(state: ConsoleState, locale: Locale) {
 }
 export { renderTracePanel } from "./trace-panel.js";
 import { renderTracePanel } from "./trace-panel.js";
+export { renderFinancePanel } from "./finance-panel.js";
+import { renderFinancePanel } from "./finance-panel.js";
 
 export function renderConsole(state: ConsoleState, locale: Locale = "en", actionFailed = false) {
   const t = copy[locale];
   return `<div lang="${locale}" dir="${locale === "ar" ? "rtl" : "ltr"}" class="console-panels"><label>${t.locale} <select data-locale><option value="en"${locale === "en" ? " selected" : ""}>English</option><option value="es"${locale === "es" ? " selected" : ""}>Español</option><option value="ar"${locale === "ar" ? " selected" : ""}>العربية</option></select></label>` +
     `<p role="status" data-connection>${state.connection ? t[state.connection] : ""}</p><p role="status" data-status>${actionFailed ? t.error : ""}</p>` +
-    (state.connection === "connecting" || (state.connection === "unavailable" && !state.chat.length && !state.agents.length && !state.timeline.length && !state.memory.length && !state.approvals.length && !state.permissions.length && !state.ledger?.length && !state.traceTree?.length)
-      ? "" : renderInbox(state, locale) + renderLedger(state, locale) + renderTimeline(state, locale) + renderTracePanel(state, locale) + renderAgentGraph(state, locale) + renderChat(state, locale) + renderMemory(state, locale)) + "</div>";
+    (state.connection === "connecting" || (state.connection === "unavailable" && !state.chat.length && !state.agents.length && !state.timeline.length && !state.memory.length && !state.approvals.length && !state.permissions.length && !state.ledger?.length && !state.traceTree?.length && !state.finance)
+      ? "" : renderInbox(state, locale) + renderLedger(state, locale) + renderTimeline(state, locale) + renderTracePanel(state, locale) + (state.finance ? renderFinancePanel(state.finance, locale) : "") + renderAgentGraph(state, locale) + renderChat(state, locale) + renderMemory(state, locale)) + "</div>";
 }
 
 /** Mounting needs an explicit port; no fetch, WebSocket, or credential handling. */

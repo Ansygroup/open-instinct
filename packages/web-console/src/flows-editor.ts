@@ -1,5 +1,8 @@
 // Copyright (c) the project owner
 import {
+  FINANCE_FLOW_ACTION_PRESETS,
+  FinanceFlowActionSession,
+  financeFlowActionPreset,
   normalizeFlow,
   runFlow,
   type FlowActionContext,
@@ -20,7 +23,7 @@ export interface FlowEditorDraft {
 export interface FlowDryRunReport {
   readonly result: FlowRunResult;
   readonly messages: readonly FlowMessage[];
-  readonly actions: readonly { action: string; input: Readonly<Record<string, FlowScalar>>; context: FlowActionContext }[];
+  readonly actions: readonly { action: string; input: Readonly<Record<string, FlowScalar>>; context: FlowActionContext; output?: unknown }[];
 }
 interface Entry {
   flow: FlowDefinition;
@@ -39,8 +42,9 @@ const copy = {
     title: "Flows", language: "Language", flowList: "Available flows", nodes: "Nodes", trigger: "Keyword trigger",
     eventTrigger: "Named event trigger (read-only)", keywords: "Keywords (comma or new line separated)",
     keywordHelp: "Enter 1 to 20 keywords. Each keyword can contain at most 100 characters.",
-    actions: "Action settings", actionName: "Action name", actionInput: "Action input (JSON object)",
-    eventMessage: "Fake channel message", messageHelp: "Dry runs use an in-memory fake channel and fake actions. Nothing is sent or executed.",
+    actions: "Action settings", actionName: "Action name", actionInput: "Action input (JSON object)", financeTool: "Offline finance tool",
+    financeHelp: "Finance previews use synthetic fixtures and paper-only ledgers. Loopback requests and owner risk-gate changes are disabled in dry-runs.",
+    financeResult: "Fake finance output", eventMessage: "Fake channel message", messageHelp: "Dry runs use an in-memory fake channel and fake actions. Nothing is sent or executed.",
     save: "Save changes", dryRun: "Dry run", saved: "Flow changes saved locally.", invalid: "Flow is invalid:", dryRunComplete: "Fake dry run complete.",
     noFlows: "No flows are available.", nodeTypes: { trigger: "Trigger", message: "Message", delay: "Delay", condition: "Condition", action: "Action", randomizer: "Randomizer", end: "End" },
     report: "Dry-run results", result: "Result", outgoing: "Fake channel messages", actionsRun: "Captured fake actions", noMessages: "No messages sent.", noActions: "No actions captured.",
@@ -49,8 +53,9 @@ const copy = {
     title: "التدفقات", language: "اللغة", flowList: "التدفقات المتاحة", nodes: "العُقد", trigger: "محفّز الكلمات المفتاحية",
     eventTrigger: "محفّز حدث مسمّى (للقراءة فقط)", keywords: "الكلمات المفتاحية (افصل بينها بفاصلة أو سطر جديد)",
     keywordHelp: "أدخل من كلمة إلى 20 كلمة مفتاحية. الحد الأقصى لكل كلمة 100 حرف.",
-    actions: "إعدادات الإجراء", actionName: "اسم الإجراء", actionInput: "مدخلات الإجراء (كائن JSON)",
-    eventMessage: "رسالة القناة الوهمية", messageHelp: "التشغيل التجريبي يستخدم قناة وإجراءات وهمية داخل الذاكرة. لن تُرسل رسائل أو تُنفذ إجراءات.",
+    actions: "إعدادات الإجراء", actionName: "اسم الإجراء", actionInput: "مدخلات الإجراء (كائن JSON)", financeTool: "أداة مالية غير متصلة",
+    financeHelp: "تستخدم معاينات التمويل بيانات اصطناعية ودفاتر ورقية فقط. طلبات loopback وتغييرات بوابات المالك معطّلة في التشغيل التجريبي.",
+    financeResult: "ناتج مالي وهمي", eventMessage: "رسالة القناة الوهمية", messageHelp: "التشغيل التجريبي يستخدم قناة وإجراءات وهمية داخل الذاكرة. لن تُرسل رسائل أو تُنفذ إجراءات.",
     save: "حفظ التغييرات", dryRun: "تشغيل تجريبي", saved: "حُفظت تغييرات التدفق محلياً.", invalid: "التدفق غير صالح:", dryRunComplete: "اكتمل التشغيل التجريبي الوهمي.",
     noFlows: "لا توجد تدفقات.", nodeTypes: { trigger: "محفّز", message: "رسالة", delay: "تأخير", condition: "شرط", action: "إجراء", randomizer: "اختيار عشوائي", end: "إنهاء" },
     report: "نتائج التشغيل التجريبي", result: "النتيجة", outgoing: "رسائل القناة الوهمية", actionsRun: "الإجراءات الوهمية المسجلة", noMessages: "لم تُرسل رسائل.", noActions: "لم تُسجل إجراءات.",
@@ -58,6 +63,11 @@ const copy = {
 } as const;
 
 const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]!);
+function boundedJson(value: unknown, max = 4_000): string {
+  let text: string;
+  try { text = JSON.stringify(value, null, 2) ?? "null"; } catch { text = "[unserializable fake result]"; }
+  return text.length > max ? `${text.slice(0, max)}\\n…[truncated]` : text;
+}
 const KEYWORD_INPUT_MAX = 20 * 100 + 19;
 const ACTION_INPUT_JSON_MAX = 70_000;
 
@@ -103,10 +113,14 @@ export function validateFlowEditorDraft(input: unknown, draft: FlowEditorDraft):
 export async function dryRunFlow(input: unknown, message: string): Promise<FlowDryRunReport> {
   const flow = normalizeFlow(input);
   const messages: FlowMessage[] = [];
-  const actions: Array<{ action: string; input: Readonly<Record<string, FlowScalar>>; context: FlowActionContext }> = [];
+  const actions: Array<{ action: string; input: Readonly<Record<string, FlowScalar>>; context: FlowActionContext; output?: unknown }> = [];
+  const finance = new FinanceFlowActionSession();
   const ports: FlowRuntimePorts = {
     channel: { send: (item) => { messages.push(structuredClone(item)); } },
-    actions: { execute: (action, actionInput, context) => { actions.push({ action, input: structuredClone(actionInput), context: structuredClone(context) }); } },
+    actions: { execute: async (action, actionInput, context) => {
+      const output = action.startsWith("finance.") ? await finance.execute(action, actionInput) : undefined;
+      actions.push({ action, input: structuredClone(actionInput), context: structuredClone(context), ...(output === undefined ? {} : { output: structuredClone(output) }) });
+    } },
     clock: { sleep: () => undefined },
     random: () => 0,
   };
@@ -141,7 +155,7 @@ function renderReport(entry: Entry, t: typeof copy[FlowEditorLocale], locale: Fl
     ? `<ul>${report.messages.map((item) => `<li><bdi>${escapeHtml(item.text)}</bdi></li>`).join("")}</ul>`
     : `<p>${t.noMessages}</p>`;
   const actions = report.actions.length
-    ? `<ul>${report.actions.map((item) => `<li><bdi>${escapeHtml(item.action)}</bdi>: <code dir="auto">${escapeHtml(JSON.stringify(item.input))}</code></li>`).join("")}</ul>`
+    ? `<ul>${report.actions.map((item) => `<li><bdi>${escapeHtml(item.action)}</bdi>: <code dir="auto">${escapeHtml(boundedJson(item.input))}</code>${item.output === undefined ? "" : `<details><summary>${t.financeResult}</summary><pre dir="auto">${escapeHtml(boundedJson(item.output))}</pre></details>`}</li>`).join("")}</ul>`
     : `<p>${t.noActions}</p>`;
   return `<section class="flows-report" aria-label="${escapeHtml(t.report)}"><h3>${t.report}</h3><p><strong>${t.result}:</strong> <bdi>${escapeHtml(report.result.status)}</bdi></p><p>${t.outgoing} (${report.messages.length})</p>${messages}<p>${t.actionsRun} (${report.actions.length})</p>${actions}<p lang="${locale}" dir="auto">${escapeHtml(entry.status)}</p></section>`;
 }
@@ -159,8 +173,10 @@ function renderEntries(entries: readonly Entry[], locale: FlowEditorLocale): str
     const nodes = flow.nodes.map((node, nodeIndex) => {
       const kind = t.nodeTypes[node.kind];
       const actionDraft = node.kind === "action" ? entry.draft.actions[node.id] ?? { action: node.action, inputJson: JSON.stringify(node.input, null, 2) } : undefined;
+      const selectedFinancePreset = actionDraft ? financeFlowActionPreset(actionDraft.action) : undefined;
+      const financeOptions = FINANCE_FLOW_ACTION_PRESETS.map(preset => `<option value="${preset.id}"${selectedFinancePreset?.id === preset.id ? " selected" : ""}${preset.dryRunAllowed ? "" : " disabled"}>${escapeHtml(preset.title)}${preset.dryRunAllowed ? "" : " — disabled"}</option>`).join("");
       const settings = node.kind === "action" && actionDraft
-        ? `<fieldset class="flow-action" data-action-node="${escapeHtml(node.id)}"><legend>${t.actions}: <bdi>${escapeHtml(node.id)}</bdi></legend><label for="flow-${index}-action-${nodeIndex}">${t.actionName}</label><input id="flow-${index}-action-${nodeIndex}" data-action-name data-focus-key="action-name:${escapeHtml(flow.id)}:${escapeHtml(node.id)}" type="text" value="${escapeHtml(actionDraft.action)}" maxlength="64" required dir="auto"><label for="flow-${index}-input-${nodeIndex}">${t.actionInput}</label><textarea id="flow-${index}-input-${nodeIndex}" data-action-input data-focus-key="action-input:${escapeHtml(flow.id)}:${escapeHtml(node.id)}" maxlength="${ACTION_INPUT_JSON_MAX}" rows="4" dir="auto">${escapeHtml(actionDraft.inputJson)}</textarea></fieldset>`
+        ? `<fieldset class="flow-action" data-action-node="${escapeHtml(node.id)}"><legend>${t.actions}: <bdi>${escapeHtml(node.id)}</bdi></legend><label for="flow-${index}-finance-${nodeIndex}">${t.financeTool}</label><select id="flow-${index}-finance-${nodeIndex}" data-finance-action-select data-focus-key="finance-select:${escapeHtml(flow.id)}:${escapeHtml(node.id)}"><option value=""${selectedFinancePreset ? "" : " selected"}>Choose an offline finance tool</option>${financeOptions}</select><p>${t.financeHelp}</p><label for="flow-${index}-action-${nodeIndex}">${t.actionName}</label><input id="flow-${index}-action-${nodeIndex}" data-action-name data-focus-key="action-name:${escapeHtml(flow.id)}:${escapeHtml(node.id)}" type="text" value="${escapeHtml(actionDraft.action)}" maxlength="64" required dir="auto"><label for="flow-${index}-input-${nodeIndex}">${t.actionInput}</label><textarea id="flow-${index}-input-${nodeIndex}" data-action-input data-focus-key="action-input:${escapeHtml(flow.id)}:${escapeHtml(node.id)}" maxlength="${ACTION_INPUT_JSON_MAX}" rows="4" dir="auto">${escapeHtml(actionDraft.inputJson)}</textarea></fieldset>`
         : "";
       return `<li><bdi>${escapeHtml(node.id)}</bdi> — <span>${kind}</span>${settings}</li>`;
     }).join("");
@@ -260,8 +276,25 @@ export function mountFlowsEditor(root: HTMLElement, flows: readonly unknown[], o
   };
   const change = (event: Event) => {
     const target = event.target;
-    if (!(target instanceof HTMLSelectElement) || !target.matches("[data-flows-locale]")) return;
-    if (target.value !== "en" && target.value !== "ar") return;
+    if (!(target instanceof HTMLSelectElement)) return;
+    if (target.matches("[data-finance-action-select]")) {
+      const preset = financeFlowActionPreset(target.value);
+      const fieldset = target.closest<HTMLElement>("[data-action-node]");
+      const form = target.closest<HTMLFormElement>("form[data-flow-editor]");
+      const entry = entryFor(form?.dataset.flowId);
+      if (!preset || !preset.dryRunAllowed || !fieldset || !form || !entry) return;
+      const actionName = fieldset.querySelector<HTMLInputElement>("[data-action-name]");
+      const actionInput = fieldset.querySelector<HTMLTextAreaElement>("[data-action-input]");
+      if (!actionName || !actionInput) return;
+      actionName.value = preset.id;
+      actionInput.value = JSON.stringify(preset.defaultInput, null, 2);
+      entry.draft = draftFromForm(form, entry);
+      entry.report = undefined;
+      entry.status = "";
+      paint(`finance-select:${entry.flow.id}:${fieldset.dataset.actionNode ?? ""}`);
+      return;
+    }
+    if (!target.matches("[data-flows-locale]") || (target.value !== "en" && target.value !== "ar")) return;
     syncDrafts();
     locale = target.value;
     paint("locale");

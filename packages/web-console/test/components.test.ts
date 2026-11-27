@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type ConsoleState, MockConsolePort, renderAgentGraph, renderChat, renderConsole, renderInbox, renderMemory, renderTimeline, renderTracePanel } from "../src/index.js";
+import { type ConsoleState, MockConsolePort, renderAgentGraph, renderChat, renderConsole, renderFinancePanel, renderInbox, renderMemory, renderTimeline, renderTracePanel } from "../src/index.js";
 
 const fixture: ConsoleState = {
   chat: [{ speaker: "Owner", text: "<img src=x>" }], agents: [{ id: "worker", parentId: "lead", state: "waiting" }],
@@ -47,6 +47,25 @@ it("renders replayed trace spans as an escaped nested console panel", () => {
   const hostile = renderTracePanel({ traceTree: [{ ...traceTree[0]!, kind: 'tool\" onmouseover=\"<x>' } as unknown as (typeof traceTree)[number]] });
   expect(hostile).not.toContain('onmouseover="<x>');
   expect(hostile).toContain("&lt;x&gt;");
+});
+
+it("renders only labelled synthetic finance summaries with localized units and bounded fixture labels", () => {
+  const finance = {
+    provenance: "synthetic-fixture" as const, unit: "synthetic-unit" as const, fixtureId: "ohlcv-trend-pullback", backtestStatus: "completed" as const,
+    finalCash: 1_000, finalEquity: 1_050, maxDrawdown: 0.05, sharpe: 0.8, sortino: null,
+    historicalVaR: 0.03, historicalCVaR: 0.04, riskGatesPassed: true,
+    positions: [{ assetId: "SIM-ALPHA", quantity: 2 }],
+  };
+  const rendered = renderConsole({ ...fixture, finance }, "en");
+  expect(rendered).toContain("Offline finance summary");
+  expect(rendered).toContain("Synthetic-only");
+  expect(rendered).toContain("Completed");
+  expect(rendered).toContain("1,000");
+  expect(rendered).toContain("ohlcv-trend-pullback");
+  expect(rendered).toContain("SIM-ALPHA");
+  expect(renderFinancePanel({ ...finance, fixtureId: '<img src="x">' } as unknown as typeof finance)).toBe("");
+  expect(renderFinancePanel({ ...finance, provenance: "live-account" } as unknown as typeof finance)).toBe("");
+  expect(renderFinancePanel(finance, "ar")).toContain("بيانات اصطناعية فقط");
 });
 
 it("fixture port pushes graph changes and logs local inbox actions; unsubscribe stops updates", () => {

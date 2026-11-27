@@ -69,3 +69,28 @@ it("dry-runs through in-memory fake channel and fake action ports only", async (
   expect(report.actions[0]).toMatchObject({ action: "fixture.record", input: { source: "preview", enabled: true }, context: { flowId: "editor-fixture", nodeId: "log" } });
   expect((await dryRunFlow(fixture, "unmatched text")).result.status).toBe("unmatched");
 });
+
+it("captures synthetic finance outputs in the editor and blocks loopback/owner-setting actions", async () => {
+  const financeFlow: FlowDefinition = {
+    id: "editor-finance-fixture", name: "Synthetic backtest", trigger: { kind: "keyword", keywords: ["preview"] },
+    nodes: [
+      { id: "trigger", kind: "trigger" },
+      { id: "backtest", kind: "action", action: "finance.backtest.run", input: { fixtureId: "ohlcv-trend-pullback", initialCash: 1_000, fastPeriod: 2, slowPeriod: 4 } },
+      { id: "end", kind: "end" },
+    ],
+    edges: [{ from: "trigger", port: "next", to: "backtest" }, { from: "backtest", port: "next", to: "end" }],
+  };
+  const rendered = renderFlowsEditor([financeFlow]);
+  expect(rendered).toContain("Offline finance tool");
+  expect(rendered).toContain("Loopback market-data request (not run in editor) — disabled");
+  const report = await dryRunFlow(financeFlow, "preview");
+  expect(report.actions[0]).toMatchObject({ action: "finance.backtest.run", output: { fixtureId: "ohlcv-trend-pullback", provenance: "synthetic-fixture", finalCash: expect.any(Number) } });
+
+  const blocked: FlowDefinition = {
+    ...financeFlow,
+    id: "editor-loopback-fixture",
+    nodes: [financeFlow.nodes[0]!, { id: "loopback", kind: "action", action: "finance.market-data.loopback", input: { fixtureId: "ohlcv-trend-pullback", origin: "http://127.0.0.1:1" } }, financeFlow.nodes[2]!],
+    edges: [{ from: "trigger", port: "next", to: "loopback" }, { from: "loopback", port: "next", to: "end" }],
+  };
+  await expect(dryRunFlow(blocked, "preview")).rejects.toThrow(/not available to flow dry-runs/);
+});
