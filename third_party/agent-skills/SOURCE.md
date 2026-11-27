@@ -9,3 +9,10 @@
   - `skills/context-engineering/SKILL.md` — SHA-256 `5ee2929d3aded01587aa24fc9907693c8820f87f807ea0c52a263af718b62d0b` → `packages/plugin-skills/samples/context-map/1.0.0/` (adapted; original retained verbatim here).
 
 The selected JSON packages are inert synthetic fixtures. They contain no executable code, provider credentials, user research, or live service calls. Every adapted sample is marked “Modified for open-instinct” in its own README.
+
+## Round 16 source selections
+
+- Selected files are retained verbatim under this folder; SHA-256 values and inert local sample IDs follow. No upstream implementation is executed.
+- `skills/test-driven-development/SKILL.md` — SHA-256 `e091e4569a448c03bce50e2eef565f10c04a24d58392b454ae625804132f2ac0` → `packages/plugin-skills/samples/test-plan-red-green/1.0.0/`; adapted as a fake-only `oi-skill-v1` fixture.
+- `skills/debugging-and-error-recovery/SKILL.md` — SHA-256 `95e393819043b50b3ba6f4d89f0fea620d03e560eb52b592b3eb7a41836aaea1` → `packages/plugin-skills/samples/debugging-triage/1.0.0/`; adapted as a fake-only `oi-skill-v1` fixture.
+- `skills/api-and-interface-design/SKILL.md` — SHA-256 `cc5e2166c484b2c297e8253f56e7525e5031f81d66101ca4e760ef378ea6bad0` → `packages/plugin-skills/samples/api-contract-review/1.0.0/`; adapted as a fake-only `oi-skill-v1` fixture.
