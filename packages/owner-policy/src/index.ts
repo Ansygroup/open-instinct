@@ -19,3 +19,21 @@ export {
   type ToolRuntimePolicySettings,
   type VoicePolicySettings,
 } from "./policy-store.js";
+
+export {
+  OwnerPreferenceMemory,
+  PeerAssistantTrustRegistry,
+  StandingPermissionRegistry,
+  evaluateSmartEscalation,
+  type EscalationCandidate,
+  type EscalationCategory,
+  type PeerAssistantProfile,
+  type PeerAssistantTrustLevel,
+  type PreferenceConflictPrompt,
+  type PreferenceLookupResult,
+  type PreferenceObservation,
+  type SmartEscalationOutcome,
+  type StandingPermissionAudit,
+  type StandingPermissionGrant,
+  type StandingPermissionScope,
+} from "./trust-and-preferences.js";
