@@ -42,6 +42,18 @@ describe("Architecture boundary guard (tools/check-architecture.mjs)", () => {
     expect(ruleIds).toContain("no-foundation-to-adapters-or-shells");
   });
 
+  it("scans audit-redaction and keeps it a zero-workspace-dependency leaf", () => {
+    const report = checkWorkspaceArchitecture(REPO_ROOT, ARCHITECTURE_RULES, { onlyPackages: ["audit-redaction"] });
+    expect(report.packageCount).toBe(1);
+    expect(report.scannedFiles).toBeGreaterThanOrEqual(1);
+    expect(report.edges).toEqual([]);
+    expect(report.violations).toEqual([]);
+    const violations = evaluateEdgesAgainstRules([
+      { fromPkg: "audit-redaction", toPkg: "tool-runtime", location: "packages/audit-redaction/src/index.ts" },
+    ]);
+    expect(violations.map((v) => v.ruleId)).toContain("no-audit-redaction-internal-deps");
+  });
+
   it("blocks core from importing concrete adapters or shells, and channels from importing payments", () => {
     const violations = evaluateEdgesAgainstRules([
       { fromPkg: "core", toPkg: "server", location: "packages/core/src/index.ts" },

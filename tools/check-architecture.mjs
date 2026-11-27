@@ -20,6 +20,7 @@ export const LAYER_GROUPS = Object.freeze({
     "memory-evolve",
     "agent-orchestra",
     "tool-runtime",
+    "audit-redaction",
     "perf",
     "eval-harness",
     "voice-telephony",
@@ -67,7 +68,7 @@ const ALL_NON_LEAF_FOR_MEMORY = [
 export const ARCHITECTURE_RULES = Object.freeze([
   {
     id: "no-foundation-to-core",
-    description: "Layer 0 foundation packages (language-ux, memory-evolve, agent-orchestra, tool-runtime) must never import core.",
+    description: "Layer 0 foundation packages (including audit-redaction) must never import core.",
     from: LAYER_GROUPS.foundation,
     forbidden: LAYER_GROUPS.kernel,
   },
@@ -94,6 +95,17 @@ export const ARCHITECTURE_RULES = Object.freeze([
     description: "memory-evolve must remain a pure zero-workspace-dependency leaf package.",
     from: ["memory-evolve"],
     forbidden: ALL_NON_LEAF_FOR_MEMORY,
+  },
+  {
+    id: "no-audit-redaction-internal-deps",
+    description: "audit-redaction must remain a pure zero-workspace-dependency leaf package.",
+    from: ["audit-redaction"],
+    forbidden: [
+      ...LAYER_GROUPS.foundation.filter((pkg) => pkg !== "audit-redaction"),
+      ...LAYER_GROUPS.kernel,
+      ...LAYER_GROUPS.adapters,
+      ...LAYER_GROUPS.shells,
+    ],
   },
   {
     id: "no-core-to-adapters-or-shells",
