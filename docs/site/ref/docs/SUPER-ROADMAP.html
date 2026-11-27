@@ -11,7 +11,7 @@
 <li><strong>Append-only event sourcing &amp; zero-network determinism.</strong> Every multi-agent run, tool gate, and memory transition is backed by structured events and deterministic fakes (<code>FakeModel</code>, <code>VirtualClock</code>, <code>MockBrowserAdapter</code>, <code>MockExecAdapter</code>) so full test suites execute offline in milliseconds (see <a href="adr/0001-orchestra-event-stream.html">ADR 0001</a>).</li>
 </ol>
 <hr>
-<h2 id="delivery-summary-across-rounds-15">Delivery Summary Across Rounds 1–5</h2>
+<h2 id="delivery-summary-across-rounds-16">Delivery Summary Across Rounds 1–6</h2>
 <div class="table"><table><thead><tr><th>Round</th><th>Branch</th><th>Status</th><th>Delivered Packages &amp; Capabilities</th></tr></thead><tbody>
 <tr><td><strong>Round 1</strong></td><td><code>super/round-1</code></td><td><strong>Done</strong></td><td>Initial 6-track roadmap + <code>@open-instinct/memory-evolve</code> (<code>add</code>, <code>query</code>, <code>correct</code>, <code>decay</code>, <code>merge</code>, confidence scoring, atomic JSON persistence, 28 tests).</td></tr>
 <tr><td><strong>Round 2</strong></td><td><code>super/round-2</code></td><td><strong>Done</strong></td><td><code>@open-instinct/arabic-ux</code> (82 tests), owner-only <code>memory_query</code>/<code>memory_correct</code> + opt-in <code>learnMemoryAfterTurn</code> in <code>@open-instinct/core</code>, and <code>explain(factId)</code> why-trace + high-impact <code>needsReverify</code> scheduling in <code>@open-instinct/memory-evolve</code> (41 tests).</td></tr>
@@ -19,6 +19,7 @@
 <tr><td><strong>Round 4a</strong></td><td><code>super/round-4a</code></td><td><strong>Done</strong></td><td>Speed &amp; parallelism (<code>@open-instinct/perf</code> + <code>bench/budgets.json</code> + <code>tools/check-bench.mjs</code>, 11 + 1 tests; 22x/80x hot-path speedup in <code>language-ux</code>); <code>@open-instinct/eval-harness</code> (replay, content-hash artifact store, significance-free A/B delta JSON/Markdown reports, 4 tests); <code>@open-instinct/voice-telephony</code> (strict-gated STT/TTS/VAD/telephony ports, <code>CallSession</code>, token-bound owner approval, caller ID, per-locale recording consent OFF by default, DNC, callee quiet hours, emergency &amp; voice-payment blocks, redacted audit log, kill switch, fake-clock turn-taking &amp; barge-in latency tests, 8 tests); <code>FakeDecisionModel</code> <code>TaskRouter</code> fallback &amp; token-bound <code>PermissionBroker</code> in <code>@open-instinct/agent-orchestra</code> (36 tests total).</td></tr>
 <tr><td><strong>Round 4b</strong></td><td><code>super/round-4b</code></td><td><strong>Local implementation; fixtures only</strong></td><td>Autonomous-default owner policy, outcome ledger and verifier, trust and message controls, replay veto prediction and skill A/B, loopback catalog, and web-console skeleton.</td></tr>
 <tr><td><strong>Round 5</strong></td><td><code>super/round-5</code></td><td><strong>Local implementation; fixtures and loopback only</strong></td><td>Verified managed completion, durable journal and wakes, opt-in HTTP adapters, shadow eval, calibration, audited skill decisions and live read-only console data.</td></tr>
+<tr><td><strong>Round 6</strong></td><td><code>super/round-6</code></td><td><strong>Local fixtures; supported-runtime rerun pending</strong></td><td>Idempotent wake effects, policy and skill replay, authenticated owner decisions, local CLI and docs, versioned fixture plugins, and a design-only live evaluation plan.</td></tr>
 </tbody></table></div>
 <hr>
 <h2 id="round-3-status-report-completed-on-superround-3">Round 3 Status Report (Completed on <code>super/round-3</code>)</h2>
@@ -173,6 +174,54 @@
 <li><strong>Add plugin skills.</strong> Define versioned manifests and scope declarations. Evaluate candidates in replay, record authenticated owner decisions, and ship a rollback mechanism before enabling dynamic plugin installation.</li>
 </ol>
 <hr>
+<h2 id="round-6-status-superround-6">Round 6 Status (<code>super/round-6</code>)</h2>
+<div class="table"><table><thead><tr><th>Item</th><th>Local result</th><th>Commit</th></tr></thead><tbody>
+<tr><td>1</td><td>Offline runtime inventory found only Node 20.20.2. A strict, timeout-bounded owner-run gate executes package builds and tests one at a time on Node 22.19.0 or newer.</td><td><code>accc162</code></td></tr>
+<tr><td>2</td><td>Stable wake keys, durable plan/application records, and crash recovery. Tests kill a process after plan append and after local effect commit, then replay with a fake clock. A fake external receiver demonstrates keyed deduplication across a lost receipt.</td><td><code>296838c</code></td></tr>
+<tr><td>3</td><td>Hash-checked snapshots and journal tails restore tasks, wake effects, <code>OwnerPolicyStore</code> configuration, and skill decisions. Tests detect valid-JSON corruption and replay a promoted and rejected skill.</td><td><code>6e54a5e</code></td></tr>
+<tr><td>4</td><td>A separate owner token and short-lived target/choice-bound challenge protect approvals and skill decisions on REST and MCP. The console uses those routes; tests cover forged, expired, mismatched, and replayed input.</td><td><code>687c133</code></td></tr>
+<tr><td>5</td><td>Root <code>open-instinct-super</code> launcher: same-origin loopback fixture console and API, check, replay, typed policy commands, and fixture eval. The launcher never starts real providers. See the <a href="../../index.html">quickstart</a>.</td><td><code>9afd1c9</code></td></tr>
+<tr><td>6</td><td>Offline docs site, English body text, seven navigation locales, and a generator/checker that rejects broken local links.</td><td><code>673f1f3</code></td></tr>
+<tr><td>7</td><td>Versioned, data-only <a href="../packages/plugin-skills/README.html">fixture skills</a>, explicit needs, unsigned signature placeholders, and two samples. Paired replay compares two versions without activating either.</td><td><code>f349e45</code></td></tr>
+<tr><td>8</td><td><a href="LIVE-EVAL-PLAN.html">Consented read-only pilot design</a> with proposed owner controls, spending and data limits, and stop rules. Nothing live was run.</td><td><code>b6b2bf8</code></td></tr>
+<tr><td>9</td><td>Measured roadmap and next-round plan.</td><td>This documentation commit</td></tr>
+</tbody></table></div>
+<p><strong>Local package results:</strong> 108 tests passed on Node 20.20.2: <code>owner-policy</code> 8, <code>outcome-ledger</code> 16, <code>agent-orchestra</code> 44, <code>eval-harness</code> 6, <code>http-adapters</code> 5, <code>regret-model</code> 5, <code>skill-lab</code> 4, <code>api-mcp</code> 7, <code>web-console</code> 8, <code>super-cli</code> 2, <code>plugin-skills</code> 3. <code>perf</code>, <code>language-ux</code>, <code>voice-telephony</code>, and <code>tool-runtime</code> suites were not rerun in the sandbox. Architecture passed for 31 packages, 193 source files, and 183 workspace edges. The <a href="ROUND-6-LOCAL-CHECKS.html">Round 6 checks</a> document the supported-runtime gate; it did not run the suites here.</p>
+<p><strong>Benchmark snapshot:</strong> all 23 passed their budgets. Mean and p95 are local fixture timings in milliseconds, not provider latency or production storage throughput.</p>
+<div class="table"><table><thead><tr><th>Package / workload</th><th>Mean (ms)</th><th>p95 (ms)</th></tr></thead><tbody>
+<tr><td><code>perf</code>: cache hit</td><td>0.0015</td><td>0.0014</td></tr>
+<tr><td><code>perf</code>: 8 mock tasks, concurrency 4</td><td>0.3534</td><td>0.4442</td></tr>
+<tr><td><code>perf</code>: 256-token backpressure</td><td>0.2059</td><td>0.3999</td></tr>
+<tr><td><code>language-ux</code>: detection</td><td>0.0463</td><td>0.0670</td></tr>
+<tr><td><code>language-ux</code>: approval parsing</td><td>0.0101</td><td>0.0147</td></tr>
+<tr><td><code>agent-orchestra</code>: event replay</td><td>0.1511</td><td>0.1492</td></tr>
+<tr><td><code>agent-orchestra</code>: message admission</td><td>0.0014</td><td>0.0029</td></tr>
+<tr><td><code>owner-policy</code>: 20 scoped rules</td><td>0.0024</td><td>0.0028</td></tr>
+<tr><td><code>outcome-ledger</code>: verify and close</td><td>0.0287</td><td>0.0538</td></tr>
+<tr><td><code>outcome-ledger</code>: journal append</td><td>0.0308</td><td>0.0441</td></tr>
+<tr><td><code>outcome-ledger</code>: replay 20 segments</td><td>0.7778</td><td>1.4496</td></tr>
+<tr><td><code>outcome-ledger</code>: snapshot plus five segments</td><td>0.2560</td><td>0.3376</td></tr>
+<tr><td><code>outcome-ledger</code>: idempotent wake (in-memory)</td><td>0.0599</td><td>0.1139</td></tr>
+<tr><td><code>http-adapters</code>: parse 24 SSE deltas</td><td>0.1675</td><td>0.2505</td></tr>
+<tr><td><code>eval-harness</code>: shadow pair with report</td><td>0.1695</td><td>0.2193</td></tr>
+<tr><td><code>regret-model</code>: predict, 100 trained rows</td><td>0.0062</td><td>0.0081</td></tr>
+<tr><td><code>regret-model</code>: calibrate 500 rows</td><td>0.1122</td><td>0.2146</td></tr>
+<tr><td><code>skill-lab</code>: compare 10 paired runs</td><td>0.1870</td><td>0.3613</td></tr>
+<tr><td><code>api-mcp</code>: list 20 fixtures</td><td>0.0372</td><td>0.0575</td></tr>
+<tr><td><code>api-mcp</code>: owner challenge and decision</td><td>0.0451</td><td>0.0754</td></tr>
+<tr><td><code>web-console</code>: render 20 agents</td><td>0.0259</td><td>0.0359</td></tr>
+<tr><td><code>web-console</code>: refresh 20 agents from in-memory API</td><td>0.2069</td><td>0.2820</td></tr>
+<tr><td><code>plugin-skills</code>: load one version from three files</td><td>0.1423</td><td>0.2418</td></tr>
+</tbody></table></div>
+<p><strong>Known limits:</strong> Journal-local effects are exactly once under the single-writer contract. For external effects, callers must prove the destination atomically commits the effect with the same idempotency key; an arbitrary provider callback cannot provide that guarantee. Fast replay validates the chosen snapshot and tail; use full replay to rescan older segment contents. Hashes detect corruption but do not authenticate the local writer. Skill decisions with a recorded playbook restore it; legacy audit rows without a playbook restore the decision when the original draft is supplied. Outstanding owner challenges expire or are invalidated at restart. A consumed challenge does not roll back a separate skill commit or provide general multi-user authentication. Browser assets and API routes were socket-tested on loopback but not end-to-end in a browser or outside loopback. Plugin signing is a placeholder, not a trust claim. The local launcher is not a live deployment or a standalone install artifact.</p>
+<h2 id="round-7-plan">Round 7 Plan</h2>
+<ol>
+<li><strong>Validate the actual runtime and browser.</strong> Run the strict gate on supported Node; add a packaged browser smoke test and a recovery drill on the target filesystem, including backup, stale-lock recovery, and snapshot verification.</li>
+<li><strong>Prove effect contracts before connecting providers.</strong> Require a testable destination idempotency contract, retention guidance for effect keys, and reconciliations for ambiguous responses. Keep unsupported write and telephony ports off.</li>
+<li><strong>Implement pilot controls before enrolling anyone.</strong> Add authenticated opt-in, consent and withdrawal, scope checks, local redaction review, and independent shadow cost limits. If those gates pass, run the smallest read-only paired pilot from the design; do not broaden scope on benchmark results alone.</li>
+<li><strong>Prepare distribution and plugin trust.</strong> Produce a reproducible offline bundle with a versioned manifest, verify publisher signatures before trusting external plugin packages, and add rollback for any version promoted by the owner.</li>
+</ol>
+<hr>
 <h2 id="prior-art-and-ideas">Prior Art and Ideas</h2>
 <p>All packages in this repository are authored from scratch in clean TypeScript (<strong>zero code copied</strong> from external projects). Strictly copyleft/GPL or unclear-license voice/SIP stacks (<code>OHF-Voice/piper1-gpl</code>, <code>pjsip/pjproject</code>, <code>asterisk/asterisk</code>, <code>signalwire/freeswitch</code>) are <strong>explicitly excluded</strong> and never depended upon or copied.</p>
 <div class="table"><table><thead><tr><th>Project</th><th>Repository URL</th><th>License</th><th>Ideas &amp; Architectural Patterns Adapted</th></tr></thead><tbody>
@@ -212,4 +261,5 @@
 </tbody></table></div>
 <p>License labels for the added references are Round 4b attribution notes, not clearance for reuse; recheck the license at an exact revision before adopting any code. No code was copied and none of these projects were added as dependencies.</p>
 <p>Round 5 adapter ideas only: <a href="https://github.com/openai/openai-node">OpenAI Node SDK</a> (Apache-2.0; streaming transport shape) and <a href="https://github.com/temporalio/temporal">Temporal</a> (MIT; bounded retries and durable wake semantics). No copied code or new external runtime dependencies.</p>
+<p>Round 6 plugin ideas only: <a href="https://github.com/block/goose">Goose recipes</a> (Apache-2.0) and <a href="https://github.com/openai/openai-agents-js">OpenAI Agents JS</a> (MIT). No code copied; no additional runtime dependency on either project.</p>
 </article><footer>Documentation is in English. The language selector changes navigation labels only.</footer><script>const labels={"en":["Quickstart","Owner policy","Local checks","Roadmap","Live eval plan","Navigation","Language"],"ar":["البدء السريع","سياسة المالك","الفحوصات المحلية","خارطة الطريق","خطة التقييم","التنقل","اللغة"],"es":["Inicio rápido","Política del propietario","Comprobaciones locales","Hoja de ruta","Plan de evaluación","Navegación","Idioma"],"fr":["Démarrage rapide","Politique du propriétaire","Vérifications locales","Feuille de route","Plan d’évaluation","Navigation","Langue"],"hi":["त्वरित शुरुआत","स्वामी नीति","स्थानीय जाँच","कार्ययोजना","मूल्यांकन योजना","नेविगेशन","भाषा"],"pt":["Início rápido","Política do proprietário","Verificações locais","Roteiro","Plano de avaliação","Navegação","Idioma"],"de":["Schnellstart","Eigentümerrichtlinie","Lokale Prüfungen","Fahrplan","Evaluierungsplan","Navigation","Sprache"]};const s=document.querySelector('select');const n=document.querySelector('nav');const b=document.querySelector('.bar');function apply(lang){if(!Object.hasOwn(labels,lang))lang='en';s.value=lang;const t=labels[lang];b.lang=lang;b.dir=lang==='ar'?'rtl':'ltr';n.setAttribute('aria-label',t[5]);document.querySelector('#language-label').textContent=t[6];for(const a of document.querySelectorAll('[data-nav]')){a.textContent=t[Number(a.dataset.nav)];const url=new URL(a.href);url.searchParams.set('nav',lang);a.href=url.href}}apply(new URL(location.href).searchParams.get('nav')||'en');s.addEventListener('change',()=>{apply(s.value);const url=new URL(location.href);url.searchParams.set('nav',s.value);try{history.replaceState(null,'',url)}catch{}});</script></body></html>

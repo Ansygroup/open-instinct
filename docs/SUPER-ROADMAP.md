@@ -14,7 +14,7 @@
 
 ---
 
-## Delivery Summary Across Rounds 1–5
+## Delivery Summary Across Rounds 1–6
 
 | Round | Branch | Status | Delivered Packages & Capabilities |
 | :--- | :--- | :--- | :--- |
@@ -24,6 +24,7 @@
 | **Round 4a** | `super/round-4a` | **Done** | Speed & parallelism (`@open-instinct/perf` + `bench/budgets.json` + `tools/check-bench.mjs`, 11 + 1 tests; 22x/80x hot-path speedup in `language-ux`); `@open-instinct/eval-harness` (replay, content-hash artifact store, significance-free A/B delta JSON/Markdown reports, 4 tests); `@open-instinct/voice-telephony` (strict-gated STT/TTS/VAD/telephony ports, `CallSession`, token-bound owner approval, caller ID, per-locale recording consent OFF by default, DNC, callee quiet hours, emergency & voice-payment blocks, redacted audit log, kill switch, fake-clock turn-taking & barge-in latency tests, 8 tests); `FakeDecisionModel` `TaskRouter` fallback & token-bound `PermissionBroker` in `@open-instinct/agent-orchestra` (36 tests total). |
 | **Round 4b** | `super/round-4b` | **Local implementation; fixtures only** | Autonomous-default owner policy, outcome ledger and verifier, trust and message controls, replay veto prediction and skill A/B, loopback catalog, and web-console skeleton. |
 | **Round 5** | `super/round-5` | **Local implementation; fixtures and loopback only** | Verified managed completion, durable journal and wakes, opt-in HTTP adapters, shadow eval, calibration, audited skill decisions and live read-only console data. |
+| **Round 6** | `super/round-6` | **Local fixtures; supported-runtime rerun pending** | Idempotent wake effects, policy and skill replay, authenticated owner decisions, local CLI and docs, versioned fixture plugins, and a design-only live evaluation plan. |
 
 ---
 
@@ -170,6 +171,61 @@
 
 ---
 
+## Round 6 Status (`super/round-6`)
+
+| Item | Local result | Commit |
+| :--- | :--- | :--- |
+| 1 | Offline runtime inventory found only Node 20.20.2. A strict, timeout-bounded owner-run gate executes package builds and tests one at a time on Node 22.19.0 or newer. | `accc162` |
+| 2 | Stable wake keys, durable plan/application records, and crash recovery. Tests kill a process after plan append and after local effect commit, then replay with a fake clock. A fake external receiver demonstrates keyed deduplication across a lost receipt. | `296838c` |
+| 3 | Hash-checked snapshots and journal tails restore tasks, wake effects, `OwnerPolicyStore` configuration, and skill decisions. Tests detect valid-JSON corruption and replay a promoted and rejected skill. | `6e54a5e` |
+| 4 | A separate owner token and short-lived target/choice-bound challenge protect approvals and skill decisions on REST and MCP. The console uses those routes; tests cover forged, expired, mismatched, and replayed input. | `687c133` |
+| 5 | Root `open-instinct-super` launcher: same-origin loopback fixture console and API, check, replay, typed policy commands, and fixture eval. The launcher never starts real providers. See the [quickstart](./QUICKSTART.md). | `9afd1c9` |
+| 6 | Offline docs site, English body text, seven navigation locales, and a generator/checker that rejects broken local links. | `673f1f3` |
+| 7 | Versioned, data-only [fixture skills](../packages/plugin-skills/README.md), explicit needs, unsigned signature placeholders, and two samples. Paired replay compares two versions without activating either. | `f349e45` |
+| 8 | [Consented read-only pilot design](./LIVE-EVAL-PLAN.md) with proposed owner controls, spending and data limits, and stop rules. Nothing live was run. | `b6b2bf8` |
+| 9 | Measured roadmap and next-round plan. | This documentation commit |
+
+**Local package results:** 108 tests passed on Node 20.20.2: `owner-policy` 8, `outcome-ledger` 16, `agent-orchestra` 44, `eval-harness` 6, `http-adapters` 5, `regret-model` 5, `skill-lab` 4, `api-mcp` 7, `web-console` 8, `super-cli` 2, `plugin-skills` 3. `perf`, `language-ux`, `voice-telephony`, and `tool-runtime` suites were not rerun in the sandbox. Architecture passed for 31 packages, 193 source files, and 183 workspace edges. The [Round 6 checks](./ROUND-6-LOCAL-CHECKS.md) document the supported-runtime gate; it did not run the suites here.
+
+**Benchmark snapshot:** all 23 passed their budgets. Mean and p95 are local fixture timings in milliseconds, not provider latency or production storage throughput.
+
+| Package / workload | Mean (ms) | p95 (ms) |
+| :--- | ---: | ---: |
+| `perf`: cache hit | 0.0015 | 0.0014 |
+| `perf`: 8 mock tasks, concurrency 4 | 0.3534 | 0.4442 |
+| `perf`: 256-token backpressure | 0.2059 | 0.3999 |
+| `language-ux`: detection | 0.0463 | 0.0670 |
+| `language-ux`: approval parsing | 0.0101 | 0.0147 |
+| `agent-orchestra`: event replay | 0.1511 | 0.1492 |
+| `agent-orchestra`: message admission | 0.0014 | 0.0029 |
+| `owner-policy`: 20 scoped rules | 0.0024 | 0.0028 |
+| `outcome-ledger`: verify and close | 0.0287 | 0.0538 |
+| `outcome-ledger`: journal append | 0.0308 | 0.0441 |
+| `outcome-ledger`: replay 20 segments | 0.7778 | 1.4496 |
+| `outcome-ledger`: snapshot plus five segments | 0.2560 | 0.3376 |
+| `outcome-ledger`: idempotent wake (in-memory) | 0.0599 | 0.1139 |
+| `http-adapters`: parse 24 SSE deltas | 0.1675 | 0.2505 |
+| `eval-harness`: shadow pair with report | 0.1695 | 0.2193 |
+| `regret-model`: predict, 100 trained rows | 0.0062 | 0.0081 |
+| `regret-model`: calibrate 500 rows | 0.1122 | 0.2146 |
+| `skill-lab`: compare 10 paired runs | 0.1870 | 0.3613 |
+| `api-mcp`: list 20 fixtures | 0.0372 | 0.0575 |
+| `api-mcp`: owner challenge and decision | 0.0451 | 0.0754 |
+| `web-console`: render 20 agents | 0.0259 | 0.0359 |
+| `web-console`: refresh 20 agents from in-memory API | 0.2069 | 0.2820 |
+| `plugin-skills`: load one version from three files | 0.1423 | 0.2418 |
+
+**Known limits:** Journal-local effects are exactly once under the single-writer contract. For external effects, callers must prove the destination atomically commits the effect with the same idempotency key; an arbitrary provider callback cannot provide that guarantee. Fast replay validates the chosen snapshot and tail; use full replay to rescan older segment contents. Hashes detect corruption but do not authenticate the local writer. Skill decisions with a recorded playbook restore it; legacy audit rows without a playbook restore the decision when the original draft is supplied. Outstanding owner challenges expire or are invalidated at restart. A consumed challenge does not roll back a separate skill commit or provide general multi-user authentication. Browser assets and API routes were socket-tested on loopback but not end-to-end in a browser or outside loopback. Plugin signing is a placeholder, not a trust claim. The local launcher is not a live deployment or a standalone install artifact.
+
+## Round 7 Plan
+
+1. **Validate the actual runtime and browser.** Run the strict gate on supported Node; add a packaged browser smoke test and a recovery drill on the target filesystem, including backup, stale-lock recovery, and snapshot verification.
+2. **Prove effect contracts before connecting providers.** Require a testable destination idempotency contract, retention guidance for effect keys, and reconciliations for ambiguous responses. Keep unsupported write and telephony ports off.
+3. **Implement pilot controls before enrolling anyone.** Add authenticated opt-in, consent and withdrawal, scope checks, local redaction review, and independent shadow cost limits. If those gates pass, run the smallest read-only paired pilot from the design; do not broaden scope on benchmark results alone.
+4. **Prepare distribution and plugin trust.** Produce a reproducible offline bundle with a versioned manifest, verify publisher signatures before trusting external plugin packages, and add rollback for any version promoted by the owner.
+
+---
+
 ## Prior Art and Ideas
 
 All packages in this repository are authored from scratch in clean TypeScript (**zero code copied** from external projects). Strictly copyleft/GPL or unclear-license voice/SIP stacks (`OHF-Voice/piper1-gpl`, `pjsip/pjproject`, `asterisk/asterisk`, `signalwire/freeswitch`) are **explicitly excluded** and never depended upon or copied.
@@ -213,3 +269,4 @@ All packages in this repository are authored from scratch in clean TypeScript (*
 License labels for the added references are Round 4b attribution notes, not clearance for reuse; recheck the license at an exact revision before adopting any code. No code was copied and none of these projects were added as dependencies.
 
 Round 5 adapter ideas only: [OpenAI Node SDK](https://github.com/openai/openai-node) (Apache-2.0; streaming transport shape) and [Temporal](https://github.com/temporalio/temporal) (MIT; bounded retries and durable wake semantics). No copied code or new external runtime dependencies.
+Round 6 plugin ideas only: [Goose recipes](https://github.com/block/goose) (Apache-2.0) and [OpenAI Agents JS](https://github.com/openai/openai-agents-js) (MIT). No code copied; no additional runtime dependency on either project.

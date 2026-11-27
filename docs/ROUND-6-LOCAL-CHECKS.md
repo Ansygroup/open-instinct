@@ -13,3 +13,9 @@ node tools/check-round-6.mjs
 ```
 
 The last command enforces the root version requirement, then builds and tests one package at a time with a 90-second limit per command. It also checks architecture, benchmarks, and generated docs links. `node tools/check-node.mjs` without `--strict` is informational. The CI-style script deliberately stopped at the version gate in this sandbox; any subsequent local measurements are on Node 20.20.2, not supported-runtime validation.
+
+## Sandbox fixture results (Node 20.20.2)
+
+The sequential package runs passed **108 tests** across 11 packages. The benchmark gate passed all **23** metrics and the architecture checker found no violations across **31** packages. See [the roadmap](./SUPER-ROADMAP.md) for package counts and the benchmark snapshot. The synthetic crash tests use a fake clock and a child process killed at explicit persistence boundaries. Socket tests bind an ephemeral `127.0.0.1` address and do not contact a provider.
+
+Generate the offline site with `node tools/build-docs-site.mjs`, then run `node tools/build-docs-site.mjs --check` separately to validate local links and detect stale generated output. Open `docs/site/index.html` in a browser. The locale switcher changes navigation only.
