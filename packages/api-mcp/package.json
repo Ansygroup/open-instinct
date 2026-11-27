@@ -33,6 +33,7 @@
   },
   "dependencies": {
     "@open-instinct/owner-policy": "workspace:*",
-    "@open-instinct/outcome-ledger": "workspace:*"
+    "@open-instinct/outcome-ledger": "workspace:*",
+    "@open-instinct/finance-fixtures": "workspace:*"
   }
 }

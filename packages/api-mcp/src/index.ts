@@ -5,6 +5,7 @@ import { createServer as createTlsServer } from "node:https";
 import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import type { OwnerPolicyStore } from "@open-instinct/owner-policy";
+import { getFinanceFixture, type EventDrivenBacktestResult } from "@open-instinct/finance-fixtures";
 
 import { OwnerDecisionService } from "./owner-decisions.js";
 export * from "./owner-decisions.js";
@@ -41,6 +42,54 @@ export interface ConsoleLedgerItem {
   readonly nextActionRecommended?: string;
   readonly evidence: readonly ConsoleLedgerEvidence[];
 }
+export interface ConsoleFinancePosition {
+  readonly assetId: string;
+  readonly quantity: number;
+}
+export interface ConsoleFinanceSummary {
+  readonly provenance: "synthetic-fixture";
+  readonly unit: "synthetic-unit";
+  readonly fixtureId?: string;
+  readonly backtestStatus?: "completed" | "blocked";
+  readonly finalCash?: number;
+  readonly finalEquity?: number;
+  readonly maxDrawdown?: number;
+  readonly sharpe?: number | null;
+  readonly sortino?: number | null;
+  readonly historicalVaR?: number | null;
+  readonly historicalCVaR?: number | null;
+  readonly riskGatesPassed?: boolean;
+  readonly positions?: readonly ConsoleFinancePosition[];
+}
+
+/** Project only bounded synthetic result fields into the console's read-only summary shape. */
+export function toConsoleFinanceSummary(fixtureId: string, result: EventDrivenBacktestResult): ConsoleFinanceSummary {
+  const fixture = getFinanceFixture(fixtureId);
+  if (!fixture || fixture.kind !== "ohlcv" || !result || result.provenance !== "synthetic-fixture" || result.unit !== "synthetic-unit" ||
+      !/^SIM-[A-Z0-9-]{1,31}$/.test(result.assetId) || !result.ledger || !result.metrics || !result.riskGate ||
+      !Number.isFinite(result.ledger.cash) || result.ledger.cash < 0 || result.ledger.cash > 1e15 ||
+      !Array.isArray(result.equityCurve) || result.equityCurve.length < 2 || result.equityCurve.length > 1_000_000 ||
+      !Number.isFinite(result.equityCurve.at(-1)?.equity) || result.equityCurve.at(-1)!.equity <= 0 || result.equityCurve.at(-1)!.equity > 1e15 ||
+      !Number.isFinite(result.metrics.maxDrawdown) || result.metrics.maxDrawdown < 0 || result.metrics.maxDrawdown > 1 ||
+      !(result.metrics.sharpe === null || (Number.isFinite(result.metrics.sharpe) && Math.abs(result.metrics.sharpe) <= 100)) ||
+      !(result.metrics.sortino === null || (Number.isFinite(result.metrics.sortino) && Math.abs(result.metrics.sortino) <= 100)) ||
+      !(result.metrics.historicalVaR === null || (Number.isFinite(result.metrics.historicalVaR) && result.metrics.historicalVaR >= 0 && result.metrics.historicalVaR <= 1)) ||
+      !(result.metrics.historicalCVaR === null || (Number.isFinite(result.metrics.historicalCVaR) && result.metrics.historicalCVaR >= 0 && result.metrics.historicalCVaR <= 1)) ||
+      typeof result.riskGate.passed !== "boolean") throw new TypeError("Invalid synthetic finance backtest result");
+  const positionEntries = Object.entries(result.ledger.positions);
+  if (positionEntries.length > 100) throw new TypeError("Invalid synthetic finance positions");
+  const positions = positionEntries.map(([assetId, quantity]) => {
+    if (!/^SIM-[A-Z0-9-]{1,31}$/.test(assetId) || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 1_000_000) {
+      throw new TypeError("Invalid synthetic finance position");
+    }
+    return Object.freeze({ assetId, quantity });
+  }).sort((left, right) => left.assetId.localeCompare(right.assetId));
+  return Object.freeze({ provenance: "synthetic-fixture", unit: "synthetic-unit", fixtureId: fixture.id, backtestStatus: "completed",
+    finalCash: result.ledger.cash, finalEquity: result.equityCurve.at(-1)!.equity, maxDrawdown: result.metrics.maxDrawdown,
+    sharpe: result.metrics.sharpe, sortino: result.metrics.sortino, historicalVaR: result.metrics.historicalVaR,
+    historicalCVaR: result.metrics.historicalCVaR, riskGatesPassed: result.riskGate.passed, positions: Object.freeze(positions) });
+}
+
 export interface ConsoleSnapshot {
   readonly chat: readonly { speaker: string; text: string }[];
   readonly agents: readonly { id: string; state: string; parentId?: string }[];
@@ -50,6 +99,8 @@ export interface ConsoleSnapshot {
   readonly permissions: readonly { id: string; label: string }[];
   readonly ledger?: readonly ConsoleLedgerItem[];
   readonly traceTree?: readonly ConsoleTraceSpan[];
+  /** Optional offline synthetic-finance summary; it is not a live account or broker view. */
+  readonly finance?: ConsoleFinanceSummary;
 }
 export interface CatalogOptions {
   snapshot?: () => ConsoleSnapshot;
