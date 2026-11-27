@@ -67,6 +67,23 @@ export {
 } from "./permission-broker.js";
 
 export {
+  AnticipationEngine,
+  CostAwareController,
+  DEFAULT_MESSAGE_CONTROL_SETTINGS,
+  MessagePressureController,
+  runWithFailureAwareRouting,
+  type CostAdmissionDecision,
+  type CostAwareBudgetConfig,
+  type FailureAwareRoutePlan,
+  type FailureAwareRouteResult,
+  type HeldAnticipationBrief,
+  type MessageControlSettings,
+  type MessageDispatchResult,
+  type OutboundOwnerNotification,
+  type WorkOrigin,
+} from "./message-and-resilience.js";
+
+export {
   OrchestraEngine,
   type OrchestraEngineConfig,
   type OrchestraRunResult,
