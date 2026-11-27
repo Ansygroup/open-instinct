@@ -32,3 +32,5 @@ export {
   type ABComparisonReport,
   type EpisodeABDelta,
 } from "./compare-and-report.js";
+
+export * from "./shadow.js";

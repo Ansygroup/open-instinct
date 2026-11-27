@@ -37,6 +37,8 @@ import { renderConsole } from "../packages/web-console/dist/index.js";
 
 import { parseChatStream } from "../packages/http-adapters/dist/index.js";
 
+import { ContentHashArtifactStore, shadowModel } from "../packages/eval-harness/dist/index.js";
+
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_BUDGET_PATH = path.join(REPO_ROOT, "bench", "budgets.json");
 
@@ -246,6 +248,16 @@ export async function runCoreBenchSuite() {
   const packet = 'data: {"choices":[{"delta":{"content":"draft"}}]}\n\n';
   const sse = packet.repeat(24) + 'data: {"usage":{"prompt_tokens":10,"completion_tokens":24}}\n\ndata: [DONE]\n\n';
   bench.add("httpAdapters.parseSse.24_deltas", () => parseChatStream(new Response(sse, { headers: { "content-type": "text/event-stream" } }), { inputPerMillion: 1, outputPerMillion: 2 }));
+
+  const benchmarkTurn = { runId: "fixture", agentId: "lead", input: "Draft", systemPrompt: "Fixture", scratchpadSnapshot: {}, toolObservations: [], signal: new AbortController().signal };
+  const fakeModel = { generate: async () => ({ text: "draft", tokensUsed: 1, costUsd: 0 }) };
+  bench.add("evalHarness.shadowPair", async () => {
+    let record;
+    const observed = new Promise(resolve => { record = resolve; });
+    const model = shadowModel(fakeModel, fakeModel, { artifacts: new ContentHashArtifactStore(), record });
+    await model.generate(benchmarkTurn);
+    return observed;
+  });
 
   const journalDir = fs.mkdtempSync(path.join(tmpdir(), "oi-bench-"));
   try {

@@ -64,6 +64,10 @@
     "httpAdapters.parseSse.24_deltas": {
       "maxMeanMs": 1,
       "maxP95Ms": 3
+    },
+    "evalHarness.shadowPair": {
+      "maxMeanMs": 1,
+      "maxP95Ms": 3
     }
   }
 }
