@@ -35,6 +35,24 @@ export {
 } from "./runtime.js";
 
 export {
+  InMemoryDocsIndex,
+  createBrowserInspectTool,
+  createDocsLookupTool,
+  createUiAssertTool,
+  type BrowserInspectArgs,
+  type BrowserInspectOutput,
+  type DocsLookupArgs,
+  type DocsLookupHit,
+  type DocsLookupOutput,
+  type DocsLookupPort,
+  type LocalDocumentation,
+  type UiAssertArgs,
+  type UiAssertOutput,
+  type UiAssertion,
+  type UiAssertionResult,
+} from "./quality-tools.js";
+
+export {
   MockBrowserAdapter,
   MockExecAdapter,
   type MockCommandBehavior,

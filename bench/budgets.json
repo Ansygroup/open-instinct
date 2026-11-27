@@ -53,6 +53,18 @@
       "maxMeanMs": 0.4,
       "maxP95Ms": 1.0
     },
+    "toolRuntime.docsLookup.100_docs": {
+      "maxMeanMs": 0.5,
+      "maxP95Ms": 1.5
+    },
+    "toolRuntime.browserInspect.100_elements": {
+      "maxMeanMs": 0.6,
+      "maxP95Ms": 2.0
+    },
+    "toolRuntime.uiAssert.20x100": {
+      "maxMeanMs": 2.0,
+      "maxP95Ms": 6.0
+    },
     "webConsole.render.20_agents": {
       "maxMeanMs": 0.15,
       "maxP95Ms": 0.4

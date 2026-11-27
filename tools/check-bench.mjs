@@ -38,6 +38,7 @@ import { startFixtureServer } from "../packages/super-cli/dist/index.js";
 
 import { createCatalog, MockCatalogTransport, OwnerDecisionService, PLACEHOLDER_BEARER, PLACEHOLDER_OWNER_TOKEN } from "../packages/api-mcp/dist/index.js";
 import { ToolCatalog } from "../packages/tool-catalog/dist/index.js";
+import { createBrowserInspectTool, createDocsLookupTool, createUiAssertTool, InMemoryDocsIndex, MockBrowserAdapter } from "../packages/tool-runtime/dist/index.js";
 import { ApiConsolePort, renderConsole } from "../packages/web-console/dist/index.js";
 
 import { parseChatStream } from "../packages/http-adapters/dist/index.js";
@@ -320,6 +321,20 @@ export async function runCoreBenchSuite(bench = new MicroBench({ iterations: 80,
     approvalRequirement: "none", readOnly: true, capabilities: ["browser:read"], tags: ["fixture", "browser"],
     inputSchema: { type: "object", properties: { ref: { type: "string" } }, required: ["ref"], additionalProperties: false } })));
   bench.add("toolCatalog.search.100_tools", () => metadataCatalog.search("browser read", { category: "browser", readOnly: true, capability: "browser:read", limit: 20 }));
+
+  const docsIndex = new InMemoryDocsIndex(Array.from({ length: 100 }, (_, i) => ({ id: `doc-${String(i).padStart(3, "0")}`, path: `docs/fixture-${i}.md`, title: `Fixture documentation ${i}`,
+    content: "Local fixture documentation describes policy-gated tools and deterministic replay. " + `Record ${i}.` })));
+  const docsLookup = createDocsLookupTool(docsIndex);
+  const toolContext = { callId: "bench-call", principal: { id: "owner", tier: "owner" }, timestampMs: 0 };
+  bench.add("toolRuntime.docsLookup.100_docs", () => docsLookup.execute({ query: "local fixture policy", limit: 5 }, toolContext));
+  const browserFixture = new MockBrowserAdapter();
+  browserFixture.registerPage("fixture://bench", "Benchmark fixture", Array.from({ length: 100 }, (_, i) => ({ role: "button", name: `Fixture button ${i}`, disabled: false })));
+  await browserFixture.navigate("fixture://bench");
+  const browserInspect = createBrowserInspectTool(browserFixture);
+  const uiAssert = createUiAssertTool(browserFixture);
+  const assertions = Array.from({ length: 20 }, (_, i) => ({ role: "button", name: `Fixture button ${80 + i}`, enabled: true }));
+  bench.add("toolRuntime.browserInspect.100_elements", () => browserInspect.execute({ query: "fixture", limit: 50 }, toolContext));
+  bench.add("toolRuntime.uiAssert.20x100", () => uiAssert.execute({ assertions }, toolContext));
 
   const agents = Array.from({ length: 20 }, (_, i) => ({ id: `worker-${i}`, state: "waiting", parentId: "lead" }));
   const view = { chat: [], agents, timeline: [], memory: [], approvals: [], permissions: [] };
