@@ -303,20 +303,20 @@ export async function runParallelTools<T = unknown>(
           const { controller, cleanup } = linkAbortSignal(opts.signal);
           let timedOut = false;
 
-          if (timeoutMs !== undefined && timeoutMs > 0) {
-            void clock
-              .sleep(timeoutMs, controller.signal, { unref: true })
-              .then(() => {
-                if (!controller.signal.aborted) {
-                  timedOut = true;
-                  controller.abort(new Error(`Tool '${task.toolName}' timed out after ${timeoutMs}ms`));
-                }
-              })
-              .catch(() => {});
-          }
+          const hasDeadline = timeoutMs !== undefined && timeoutMs > 0;
+          const expire = () => {
+            if (!controller.signal.aborted) {
+              timedOut = true;
+              controller.abort(new Error(`Tool '${task.toolName}' timed out after ${timeoutMs}ms`));
+            }
+          };
+          if (hasDeadline) void clock.sleep(timeoutMs, controller.signal, { unref: true }).then(expire).catch(() => {});
 
           try {
             const value = await task.execute({ signal: controller.signal });
+            // The timer callback can be delayed or the task can ignore its signal.
+            if (hasDeadline && clock.nowMs() - start >= timeoutMs) expire();
+            controller.signal.throwIfAborted();
             cleanup();
             if (!controller.signal.aborted) controller.abort(settledAbort);
             return {
@@ -327,6 +327,7 @@ export async function runParallelTools<T = unknown>(
               durationMs: Math.max(0, clock.nowMs() - start),
             };
           } catch (err) {
+            if (hasDeadline && clock.nowMs() - start >= timeoutMs) expire();
             cleanup();
             if (!controller.signal.aborted) controller.abort(settledAbort);
             const durationMs = Math.max(0, clock.nowMs() - start);

@@ -328,3 +328,24 @@ describe("MicroBench & evaluateBenchBudgets", () => {
     expect(fail.map((v) => v.field)).toEqual(["meanMs", "missing"]);
   });
 });
+
+it("does not accept late noncooperative tool results or release their concurrency slot early", async () => {
+  const clock = new FakePerfClock(0);
+  const nextStarted: number[] = [];
+  const batch = await runParallelTools([
+    { id: "late", toolName: "fixture", timeoutMs: 10, execute: async () => { await clock.sleep(40); return "late fixture"; } },
+    { id: "next", toolName: "fixture", execute: async () => { nextStarted.push(clock.nowMs()); return "healthy sibling"; } },
+  ], { clock, concurrency: 1 });
+  expect(batch.results.map(r => r.status)).toEqual(["timed_out", "ok"]);
+  expect(batch.results[0]).not.toHaveProperty("value");
+  expect(nextStarted).toEqual([40]);
+  expect(batch.peakConcurrency).toBe(1);
+});
+
+it("does not accept a tool result after a parent cancellation ignored by the tool", async () => {
+  const abort = new AbortController();
+  const batch = await runParallelTools([
+    { id: "cancelled", toolName: "fixture", execute: async () => { abort.abort(); return "do not use"; } },
+  ], { signal: abort.signal });
+  expect(batch.results[0]).toMatchObject({ status: "cancelled" });
+});
