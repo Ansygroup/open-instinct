@@ -2,6 +2,8 @@
 
 import { AUTONOMOUS_OWNER_POLICY_DEFAULTS, type OwnerPolicyStore } from "@open-instinct/owner-policy";
 
+import type { VetoCalibration } from "./calibration.js";
+
 export interface ActionFeatureVector {
   readonly capability: string;
   readonly action?: string;
@@ -26,6 +28,7 @@ export interface RegretFactorContribution {
 }
 
 export interface RegretPrediction {
+  readonly rawVetoProbability: number;
   readonly vetoProbability: number;
   readonly expectedRegret: number;
   readonly triggeredHardFloor: boolean;
@@ -83,9 +86,11 @@ function round4(n: number): number {
 export class RegretVetoPredictor {
   private readonly seenEpisodes = new Set<string>();
   private readonly stats = new Map<string, BetaStats>();
+  private readonly calibration?: VetoCalibration;
   private readonly ownerPolicy?: OwnerPolicyStore;
 
-  constructor(options?: { ownerPolicy?: OwnerPolicyStore }) {
+  constructor(options?: { ownerPolicy?: OwnerPolicyStore; calibration?: VetoCalibration }) {
+    this.calibration = options?.calibration;
     if (options?.ownerPolicy) {
       this.ownerPolicy = options.ownerPolicy;
     }
@@ -153,7 +158,8 @@ export class RegretVetoPredictor {
 
     breakdown.sort((a, b) => b.vetoRate * b.weight - a.vetoRate * a.weight);
 
-    const vetoProbability = totalWeight > 0 ? round4(weightedSum / totalWeight) : 0.25;
+    const rawVetoProbability = totalWeight > 0 ? round4(weightedSum / totalWeight) : 0.25;
+    const vetoProbability = this.calibration?.apply(rawVetoProbability) ?? rawVetoProbability;
     const impactMultiplier = features.reversible ? 0.5 : 1.0;
     const expectedRegret = round4(vetoProbability * impactMultiplier);
 
@@ -185,6 +191,7 @@ export class RegretVetoPredictor {
       : `${askOwner ? "ask_owner" : "proceed_autonomous"} — vetoProbability=${vetoProbability} (threshold=${floorSettings.vetoThreshold}), expectedRegret=${expectedRegret} [${topFactors}]`;
 
     return {
+      rawVetoProbability,
       vetoProbability,
       expectedRegret,
       triggeredHardFloor,

@@ -545,6 +545,9 @@ importers:
       '@open-instinct/eval-harness':
         specifier: workspace:*
         version: link:../eval-harness
+      '@open-instinct/outcome-ledger':
+        specifier: workspace:*
+        version: link:../outcome-ledger
     devDependencies:
       '@types/node':
         specifier: ^22.15.0

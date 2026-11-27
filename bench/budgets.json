@@ -68,6 +68,10 @@
     "evalHarness.shadowPair": {
       "maxMeanMs": 1,
       "maxP95Ms": 3
+    },
+    "regretModel.calibrate.500_rows": {
+      "maxMeanMs": 0.5,
+      "maxP95Ms": 1.5
     }
   }
 }

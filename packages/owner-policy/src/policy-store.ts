@@ -313,6 +313,10 @@ export class OwnerPolicyStore {
       ...(patch.regretModel ?? {}),
     };
 
+    if (!Number.isFinite(nextRegretModel.vetoThreshold) || nextRegretModel.vetoThreshold < 0 || nextRegretModel.vetoThreshold > 1) {
+      throw new Error("Invalid owner veto threshold");
+    }
+
     this.state = {
       ...this.state,
       voice: nextVoice,

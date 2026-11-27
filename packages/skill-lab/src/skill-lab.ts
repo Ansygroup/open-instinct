@@ -1,5 +1,6 @@
 // Copyright (c) the project owner
 
+import type { OutcomeLedger } from "@open-instinct/outcome-ledger";
 import type { OrchestraEvent } from "@open-instinct/agent-orchestra";
 import {
   compareRunsAB,
@@ -73,6 +74,8 @@ export class SkillLab {
   private readonly proposals = new Map<string, SkillABProposal>();
   private propSeq = 1;
 
+  constructor(private readonly decisionLedger?: OutcomeLedger) {}
+
   public registerDraft(skill: Omit<SkillPlaybook, "status">): SkillPlaybook {
     const rec: SkillPlaybook = {
       ...skill,
@@ -144,6 +147,7 @@ export class SkillLab {
   public applyOwnerDecision(
     proposalId: string,
     decision: "promote" | "reject",
+    owner?: { taskId: string; ownerId: string },
   ): SkillPlaybook {
     const prop = this.proposals.get(proposalId);
     if (!prop) throw new Error(`Unknown skill proposal '${proposalId}'`);
@@ -151,6 +155,15 @@ export class SkillLab {
     const key = this.keyFor(prop.skill);
     const stored = this.skills.get(key);
     if (!stored || stored.status !== "draft") throw new Error("Skill version already decided");
+    if (decision !== "promote" && decision !== "reject") throw new Error("Invalid owner decision");
+    const task = owner && this.decisionLedger?.getTask(owner.taskId);
+    if (!owner || !task || !this.decisionLedger || task.ownerId !== owner.ownerId) throw new Error("Owner decision must be recorded in the task ledger");
+    if (this.decisionLedger.auditRecords().some(entry => "kind" in entry && entry.kind === "skill.owner_decision" &&
+      entry.actor === owner.ownerId && entry.details.skillId === stored.skillId && entry.details.version === stored.version)) {
+      throw new Error("Owner decision already recorded for this version");
+    }
+    this.decisionLedger.recordAudit({ kind: "skill.owner_decision", atMs: Date.now(), actor: owner.ownerId,
+      details: { taskId: owner.taskId, proposalId, skillId: stored.skillId, version: stored.version, decision, recommendation: prop.recommendation } });
     if (decision === "promote") {
       stored.status = "active";
       prop.ownerDecision = "promoted";

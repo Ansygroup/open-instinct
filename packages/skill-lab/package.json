@@ -12,7 +12,11 @@
       "import": "./dist/index.js"
     }
   },
-  "files": ["dist", "README.md", "NOTICE"],
+  "files": [
+    "dist",
+    "README.md",
+    "NOTICE"
+  ],
   "engines": {
     "node": ">=20.0.0"
   },
@@ -24,7 +28,8 @@
   },
   "dependencies": {
     "@open-instinct/agent-orchestra": "workspace:*",
-    "@open-instinct/eval-harness": "workspace:*"
+    "@open-instinct/eval-harness": "workspace:*",
+    "@open-instinct/outcome-ledger": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",

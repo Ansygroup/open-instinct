@@ -29,7 +29,7 @@ import { MessagePressureController, OrchestraEventLog, replayEventLog } from "..
 import { OwnerPolicyStore } from "../packages/owner-policy/dist/index.js";
 import { JsonlOutcomeJournal, OutcomeLedger, SelfAuditVerifier } from "../packages/outcome-ledger/dist/index.js";
 
-import { RegretVetoPredictor } from "../packages/regret-model/dist/index.js";
+import { calibrateReplay, RegretVetoPredictor } from "../packages/regret-model/dist/index.js";
 import { SkillLab } from "../packages/skill-lab/dist/index.js";
 
 import { createCatalog, MockCatalogTransport, PLACEHOLDER_BEARER } from "../packages/api-mcp/dist/index.js";
@@ -258,6 +258,9 @@ export async function runCoreBenchSuite() {
     await model.generate(benchmarkTurn);
     return observed;
   });
+
+  const calibrationRows = Array.from({ length: 500 }, (_, i) => ({ score: (i % 100) / 100, veto: i % 3 === 0 }));
+  bench.add("regretModel.calibrate.500_rows", () => calibrateReplay(calibrationRows, 350));
 
   const journalDir = fs.mkdtempSync(path.join(tmpdir(), "oi-bench-"));
   try {
