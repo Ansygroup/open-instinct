@@ -238,12 +238,15 @@ export class MemoryStore {
     }
 
     // 2. Deduplication check: same category + (exact normalized value OR high token similarity without polarity conflict)
+    const sameKeyThreshold = Math.min(0.72, this.dedupeSimilarityThreshold);
     const duplicate = activeForSubject.find((f) => {
       if (f.category !== category) return false;
       if (f.normalizedValue === normValue) return true;
       if (hasPolarityConflict(f.value, input.value)) return false;
       const sim = tokenSimilarity(f.value, input.value);
-      if (f.normalizedKey === normKey && sim >= 0.72) return true;
+      if (f.normalizedKey === normKey && this.dedupeSimilarityThreshold <= 0.9 && sim >= sameKeyThreshold) {
+        return true;
+      }
       return sim >= this.dedupeSimilarityThreshold;
     });
 
