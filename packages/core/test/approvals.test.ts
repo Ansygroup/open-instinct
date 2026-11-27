@@ -165,4 +165,80 @@ describe("ApprovalStore", () => {
     const again = new ApprovalStore(state);
     expect(again.get(a.token)?.summary).toBe(base.summary);
   });
+
+  it("wires multilingual strict approvals (en, es, fr, ar, hi, pt, de) with tokens", () => {
+    const store = new ApprovalStore(tempState());
+    const samples: Array<{ text: (tok: string) => string; approved: boolean }> = [
+      { text: (t) => `approve ${t}`, approved: true },
+      { text: (t) => `apruebo ${t}`, approved: true },
+      { text: (t) => `approuve ${t}`, approved: true },
+      { text: (t) => `موافق ${t}`, approved: true },
+      { text: (t) => `स्वीकार ${t}`, approved: true },
+      { text: (t) => `aprovo ${t}`, approved: true },
+      { text: (t) => `genehmigen ${t}`, approved: true },
+      { text: (t) => `ارفض ${t}`, approved: false },
+      { text: (t) => `rechazar ${t}`, approved: false },
+      { text: (t) => `refuser ${t}`, approved: false },
+    ];
+    for (const s of samples) {
+      const item = store.create({
+        ...base,
+        summary: "Pay supplier $140",
+        capability: "purchase",
+        amountUsd: 140,
+      });
+      const match = store.matchReply(s.text(item.token));
+      expect(match?.approved, s.text(item.token)).toBe(s.approved);
+      expect(match?.approval.token).toBe(item.token);
+    }
+  });
+
+  it("never lets casual words in any locale settle money or phone.call approvals (even with token or prompted context)", () => {
+    const store = new ApprovalStore(tempState());
+    const money = store.create({
+      ...base,
+      requestedBy: "owner",
+      summary: "Purchase headphones $220",
+      capability: "purchase",
+      amountUsd: 220,
+    });
+    const call = store.create({
+      ...base,
+      requestedBy: "owner",
+      summary: "Call clinic +1-415-555-0199",
+      capability: "phone.call",
+    });
+
+    const casualPhrases = [
+      "ok",
+      "okay",
+      "sure",
+      "sounds good",
+      "vale",
+      "dale",
+      "d'accord",
+      "ماشي",
+      "تمام",
+      "طيب",
+      "thik hai",
+      "beleza",
+      "alles klar",
+    ];
+
+    for (const phrase of casualPhrases) {
+      expect(store.matchReply(`${phrase} ${money.token}`), `${phrase} + money token`).toBeUndefined();
+      expect(store.matchReply(`${phrase} ${call.token}`), `${phrase} + call token`).toBeUndefined();
+    }
+    expect(store.pending()).toHaveLength(2);
+
+    // Settle money explicitly so only 1 approval remains, mark it prompted, and prove bare casual words still never settle it
+    expect(store.matchReply(`approve ${money.token}`)?.approved).toBe(true);
+    store.markPrompted(call.token);
+    for (const phrase of casualPhrases) {
+      expect(store.matchReply(phrase), `bare ${phrase}`).toBeUndefined();
+    }
+    expect(store.pending()).toHaveLength(1);
+    expect(store.matchReply(`موافق ${call.token}`)?.approved).toBe(true);
+    expect(store.pending()).toHaveLength(0);
+  });
 });

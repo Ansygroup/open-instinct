@@ -194,6 +194,9 @@ importers:
       '@earendil-works/pi-mcp':
         specifier: ^1.0.1
         version: 1.0.1
+      '@open-instinct/language-ux':
+        specifier: workspace:*
+        version: link:../language-ux
       '@open-instinct/memory-evolve':
         specifier: workspace:*
         version: link:../memory-evolve

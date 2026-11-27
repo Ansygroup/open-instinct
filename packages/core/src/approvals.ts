@@ -12,6 +12,7 @@
  * approving a partner's hotel booking.
  */
 import { randomInt } from "node:crypto";
+import { parseApprovalVerdict } from "@open-instinct/language-ux";
 import type { StateDir } from "./state.js";
 import type { Approval } from "./types.js";
 
@@ -218,35 +219,95 @@ export class ApprovalStore {
     const pending = this.pending();
     if (pending.length === 0) return undefined;
 
-    const upper = text.toUpperCase();
-    const tokens: string[] = upper.match(/\b[A-Z0-9]{4}\b/g) ?? [];
+    const cleanUpper = text.replace(/[\u200E\u200F\u2066-\u2069]/g, "").toUpperCase();
+    const tokens: string[] =
+      cleanUpper.match(/(?:^|(?<=[\s،؛؟.,!:;(\["']))[A-Z0-9]{4}(?=$|[\s،؛؟.,!:;)\]"'])/g) ?? [];
     const named = pending.find((a) => tokens.includes(a.token));
+
+    const isMoneyApproval = (a: Approval): boolean =>
+      a.capability === "purchase" ||
+      a.capability === "travel.book" ||
+      (a.amountUsd !== undefined && a.amountUsd > 0);
+    const isCallApproval = (a: Approval): boolean => a.capability === "phone.call";
 
     let target: Approval | undefined;
     let verdict: boolean | undefined;
-    let rest = text;
+    let remainder = "";
+
     if (named) {
-      rest = text.replace(new RegExp(`\\b${named.token}\\b`, "i"), " ");
-      // The owner typed the token, so a casual first word is fine: "ok K7P2".
-      verdict = parseYesNo(rest);
-      target = named;
+      const involvesMoney = isMoneyApproval(named);
+      const involvesCall = isCallApproval(named);
+      const strictParsed = parseApprovalVerdict(text, named.token, {
+        involvesMoney,
+        involvesCall,
+        allowCasualWithTokenOnLowStakes: false,
+      });
+
+      if (strictParsed.matched && strictParsed.approved !== undefined) {
+        target = named;
+        verdict = strictParsed.approved;
+        remainder = strictParsed.remainder;
+      } else if (!involvesMoney && !involvesCall && !strictParsed.rejectedCasual) {
+        // Fallback for non-money, non-call low-stakes English phrases not in the multilingual lexicon
+        const rest = text.replace(new RegExp(`\\b${named.token}\\b`, "i"), " ");
+        verdict = parseYesNo(rest);
+        if (verdict !== undefined) {
+          target = named;
+          remainder = remainderOf(rest);
+        }
+      } else if (!involvesMoney && !involvesCall && strictParsed.rejectedCasual) {
+        // Preserve legacy English low-stakes token shortcut ONLY for classic English casual tokens ("ok K7P2")
+        // when neither money nor phone calls are involved; non-English casual words ("vale", "d'accord", "تمام")
+        // and all money/call approvals NEVER settle on casual words.
+        const rest = text.replace(new RegExp(`\\b${named.token}\\b`, "i"), " ");
+        const normRest = normalize(rest);
+        const firstWord = normRest.split(" ")[0] ?? "";
+        if (CASUAL_YES.includes(firstWord) && /^[a-z0-9\s,.;:!'?-]+$/i.test(text) && firstWord !== "vale" && firstWord !== "dale") {
+          verdict = true;
+          target = named;
+          remainder = remainderOf(rest);
+        }
+      }
     } else {
-      verdict = parseYesNo(text, { strict: true });
-      if (verdict === undefined || pending.length !== 1) return undefined;
+      // Bare reply (no matching pending token): only valid when exactly 1 approval is pending
+      if (pending.length !== 1) return undefined;
       const only = pending[0]!;
-      if (!this.bareAllowed(only, text)) return undefined;
+      const involvesMoney = isMoneyApproval(only);
+      const involvesCall = isCallApproval(only);
+
+      // Try strict English parser first (preserves "reject it", "no thanks", etc.)
+      verdict = parseYesNo(text, { strict: true });
+      let explicitVerbUsed = hasExplicitVerb(text);
+
+      // Delegate to multilingual strict parser (e.g. "موافق", "apruebo", "approuve", "ارفض")
+      if (verdict === undefined) {
+        const multi = parseApprovalVerdict(text, only.token, {
+          involvesMoney,
+          involvesCall,
+          allowBareStrict: true,
+        });
+        if (multi.matched && multi.approved !== undefined) {
+          verdict = multi.approved;
+          explicitVerbUsed = multi.isExplicitVerb;
+        }
+      }
+
+      if (verdict === undefined) return undefined;
+      if (!this.bareAllowed(only, text, explicitVerbUsed)) return undefined;
       target = only;
+      remainder = "";
     }
-    if (verdict === undefined) return undefined;
+
+    if (!target || verdict === undefined) return undefined;
 
     const resolved = this.resolve(target.token, verdict);
     if (!resolved) return undefined;
-    return { approval: resolved, approved: verdict, remainder: named ? remainderOf(rest) : "" };
+    return { approval: resolved, approved: verdict, remainder };
   }
 
-  private bareAllowed(a: Approval, text: string): boolean {
-    if (hasExplicitVerb(text)) return true;
+  private bareAllowed(a: Approval, text: string, explicitVerbOverride?: boolean): boolean {
+    if (explicitVerbOverride || hasExplicitVerb(text)) return true;
     if (this.promptedToken() === a.token) return true;
-    return a.requestedBy === "owner" && !(a.amountUsd !== undefined && a.amountUsd > 0);
+    return a.requestedBy === "owner" && !(a.amountUsd !== undefined && a.amountUsd > 0) && a.capability !== "purchase" && a.capability !== "phone.call";
   }
 }

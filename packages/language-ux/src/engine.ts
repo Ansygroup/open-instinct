@@ -455,13 +455,11 @@ export function parseApprovalVerdict(
     consumed++;
   }
   // Strip optional leading "and" / "و" from remainder when separated
-  let remainderWords = rawWords.slice(consumed);
-  if (remainderWords[0] && /^(and|then)$/i.test(remainderWords[0].replace(/^[.,;:!?\-]+|[.,;:!?\-]+$/g, ""))) {
-    remainderWords = remainderWords.slice(1);
-  }
+  const remainderWords = rawWords.slice(consumed);
   const remainder = remainderWords
     .join(" ")
     .replace(/^[،؛؟.,!:;\-\s]+/, "")
+    .replace(/^(?:and|then)\b\s*/i, "")
     .trim();
 
   if (hasExpectedToken) {
