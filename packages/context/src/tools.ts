@@ -1,5 +1,6 @@
-import { defineTool, textResult, wrapUntrusted, type RegisteredTool, type ToolResultLike } from "@open-instinct/core";
+import { defineTool, textResult, type RegisteredTool, type ToolResultLike } from "@open-instinct/core";
 import { Type } from "typebox";
+import { assertContextOutputMaxBytes, DEFAULT_CONTEXT_OUTPUT_MAX_BYTES, limitContextAnswer } from "./output-limit.js";
 
 const DEFAULT_BASE_URL = "https://api.context.dev/v1";
 const REQUEST_TIMEOUT_MS = 180_000;
@@ -8,6 +9,8 @@ export interface ContextToolDeps {
   apiKey: string;
   baseUrl?: string;
   fetchImpl?: typeof fetch;
+  /** Maximum UTF-8 bytes passed to the model after the untrusted-data wrapper. */
+  maxOutputBytes?: number;
 }
 
 interface ContextAnswerResponse {
@@ -20,7 +23,8 @@ export function contextTools(deps: ContextToolDeps): RegisteredTool[] {
   return [contextAnswersTool(deps)];
 }
 
-function contextAnswersTool({ apiKey, baseUrl = DEFAULT_BASE_URL, fetchImpl = fetch }: ContextToolDeps): RegisteredTool {
+function contextAnswersTool({ apiKey, baseUrl = DEFAULT_BASE_URL, fetchImpl = fetch, maxOutputBytes = DEFAULT_CONTEXT_OUTPUT_MAX_BYTES }: ContextToolDeps): RegisteredTool {
+  assertContextOutputMaxBytes(maxOutputBytes);
   return defineTool({
     name: "context_answers",
     label: "Context.dev web answers",
@@ -52,8 +56,8 @@ function contextAnswersTool({ apiKey, baseUrl = DEFAULT_BASE_URL, fetchImpl = fe
       if (!response.ok) return requestErrorResult(response);
       const answer = await readAnswer(response);
       if (!answer) return failedResult("Context.dev returned an invalid answer.");
-      const output = JSON.stringify(answer, null, 2);
-      return textResult(wrapUntrusted(output, "Context.dev web answer"));
+      const output = limitContextAnswer(answer, { maxBytes: maxOutputBytes });
+      return textResult(output.text);
     },
   });
 }

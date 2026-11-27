@@ -47,3 +47,11 @@ Owner-approved MIT/Apache-2.0 source files were selectively adapted to the local
 - **Apache-2.0 — theMobiusStrip, `theMobiusStrip/agentic-security-playbooks`, commit `cbd49f8467d55c480e1ba20a101c15b57508f912`:** `agentic-security-playbook.md` → `agent-safety-review`. Verbatim snapshot and `LICENSE` are under `third_party/agentic-security-playbooks/`; the fixture renders instruction-like content as untrusted data and does not execute it.
 
 The adapted sample IDs are `accessibility-audit`, `security-review`, `context-map`, `feature-brief`, `user-interviews`, `unhappy-paths`, `qa-test-plan`, `seo-blog-intro`, `seo-fact-check`, and `agent-safety-review` (10 upstream files).
+
+## Apache-2.0 — Headroom design reference for bounded output shaping
+
+- **Project:** [`headroomlabs-ai/headroom`](https://github.com/headroomlabs-ai/headroom)
+- **Pinned commit:** `6a50f22cb38df8a57ff628db6540a54932bb786e`.
+- **License and notice:** the root Apache-2.0 `LICENSE` and root `NOTICE` are retained verbatim under `third_party/headroom/`; the reviewed `headroom/proxy/output_shaper.py` snapshot is also retained there for review provenance.
+- **Local code:** `packages/context/src/output-limit.ts` is original Open Instinct code, marked “Modified for open-instinct.” Headroom is credited only for the general design idea of a separate output-shaping boundary; no source code, dependency, model, proxy, provider logic, or asset was reused.
+- **Boundary:** the limiter caps final Context.dev answer text by UTF-8 bytes including its untrusted wrapper, gives complete source URLs priority, reports omissions, and is tested with injected fake responses only.
