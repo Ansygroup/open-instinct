@@ -53,6 +53,25 @@ export {
 } from "./quality-tools.js";
 
 export {
+  InMemorySeoFixtures,
+  createFixtureKeywordResearchTool,
+  createFixtureSiteAuditTool,
+  type AuditSeverity,
+  type FixtureAuditSummary,
+  type FixtureKeywordResearchArgs,
+  type FixtureKeywordResearchOutput,
+  type FixtureKeywordResult,
+  type FixtureSiteAuditArgs,
+  type FixtureSiteAuditOutput,
+  type KeywordIntent,
+  type SeoFixtureBundle,
+  type SeoKeywordFixtureRow,
+  type SiteAuditFixture,
+  type SiteAuditFixtureIssue,
+  type SiteAuditFixturePage,
+} from "./seo-fixtures.js";
+
+export {
   MockBrowserAdapter,
   MockExecAdapter,
   type MockCommandBehavior,
