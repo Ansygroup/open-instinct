@@ -63,24 +63,69 @@ const defaultEgressPort: AdapterEgressPort = {
   },
 };
 
+const NON_PUBLIC_IPV4_CIDRS: readonly (readonly [string, number])[] = [
+  ["0.0.0.0", 8], ["10.0.0.0", 8], ["100.64.0.0", 10], ["127.0.0.0", 8],
+  ["169.254.0.0", 16], ["172.16.0.0", 12], ["192.0.0.0", 16], ["192.2.0.0", 16],
+  ["192.88.99.0", 24], ["192.168.0.0", 16], ["198.18.0.0", 15], ["198.51.0.0", 16],
+  ["203.0.113.0", 24], ["224.0.0.0", 4], ["240.0.0.0", 4],
+];
+function ipv4Number(address: string): number {
+  return address.split(".").reduce((value, octet) => value * 256 + Number(octet), 0);
+}
+const NON_PUBLIC_IPV4_BLOCKS = NON_PUBLIC_IPV4_CIDRS.map(([network, prefix]) => {
+  const blockSize = 2 ** (32 - prefix);
+  return { blockSize, block: Math.floor(ipv4Number(network) / blockSize) };
+});
+
+/** Expand a validated IPv6 literal to exactly eight 16-bit segments. */
+function ipv6Segments(address: string): number[] | undefined {
+  if (isIP(address) !== 6) return undefined;
+  let normalized = address.toLowerCase();
+  if (normalized.includes(".")) {
+    const lastColon = normalized.lastIndexOf(":");
+    if (lastColon < 0) return undefined;
+    const ipv4 = normalized.slice(lastColon + 1);
+    if (isIP(ipv4) !== 4) return undefined;
+    const octets = ipv4.split(".").map(Number);
+    const high = octets[0]! * 256 + octets[1]!;
+    const low = octets[2]! * 256 + octets[3]!;
+    normalized = `${normalized.slice(0, lastColon + 1)}${high.toString(16)}:${low.toString(16)}`;
+  }
+
+  const compression = normalized.indexOf("::");
+  if (compression >= 0 && normalized.indexOf("::", compression + 2) >= 0) return undefined;
+  let groups: string[];
+  if (compression < 0) {
+    groups = normalized.split(":");
+    if (groups.length !== 8) return undefined;
+  } else {
+    const leftText = normalized.slice(0, compression);
+    const rightText = normalized.slice(compression + 2);
+    const left = leftText ? leftText.split(":") : [];
+    const right = rightText ? rightText.split(":") : [];
+    const zeroGroups = 8 - left.length - right.length;
+    if (zeroGroups < 1) return undefined;
+    groups = [...left, ...Array<string>(zeroGroups).fill("0"), ...right];
+  }
+  if (groups.length !== 8 || groups.some(group => !/^[0-9a-f]{1,4}$/.test(group))) return undefined;
+  return groups.map(group => Number.parseInt(group, 16));
+}
+
 function isPublicAddress(address: string): boolean {
   const family = isIP(address);
   if (family === 4) {
-    const [a, b, c] = address.split(".").map(Number);
-    return !(a === 0 || a === 10 || a === 127 || a! >= 224 ||
-      (a === 100 && b! >= 64 && b! <= 127) || (a === 169 && b === 254) ||
-      (a === 172 && b! >= 16 && b! <= 31) || (a === 192 && b === 0) ||
-      (a === 192 && b === 2) || (a === 192 && b === 88 && c === 99) ||
-      (a === 192 && b === 168) || (a === 198 && (b === 18 || b === 19 || b === 51)) ||
-      (a === 203 && b === 0 && c === 113));
+    const value = ipv4Number(address);
+    return !NON_PUBLIC_IPV4_BLOCKS.some(({ blockSize, block }) =>
+      Math.floor(value / blockSize) === block);
   }
   if (family === 6) {
-    const segments = address.toLowerCase().split(":").filter(Boolean);
-    const first = Number.parseInt(segments[0] ?? "0", 16);
-    const second = Number.parseInt(segments[1] ?? "0", 16);
+    const segments = ipv6Segments(address);
+    if (!segments) return false;
+    const first = segments[0]!;
+    const second = segments[1]!;
     return first >= 0x2000 && first <= 0x3fff &&
-      !(first === 0x2001 && (second <= 0x01ff || second === 0x0db8)) &&
-      first !== 0x2002 && !(first === 0x3fff && second <= 0x000f);
+      !((first === 0x2001 && (second <= 0x01ff || second === 0x0db8)) ||
+        first === 0x2002 || (first === 0x3fff && second <= 0x000f));
   }
   return false;
 }

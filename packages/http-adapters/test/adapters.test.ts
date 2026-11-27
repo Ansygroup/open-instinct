@@ -96,3 +96,46 @@ it("rejects private DNS answers and pins the checked public address with faked e
   expect(resolvedHost).toBe("api.example.invalid");
   expect(pinnedAddress).toBe("8.8.8.8");
 });
+
+it("fails closed across IPv4 special-use and IPv6 non-global DNS ranges", async () => {
+  const endpoint = "https://api.example.invalid/v1/chat/completions";
+  const secureEnv = { ...env(endpoint), OI_MODEL_APPROVED_ORIGIN: "https://api.example.invalid", OI_EGRESS_ALLOWLIST: "https://api.example.invalid" };
+  const nonPublic = [
+    // IPv4: unspecified, private, carrier-grade NAT, loopback, link-local, documentation,
+    // protocol assignments, benchmarking, multicast and reserved space.
+    "0.0.0.0", "10.1.2.3", "100.64.0.1", "100.127.255.254", "127.0.0.1",
+    "169.254.10.20", "172.16.0.1", "172.31.255.254", "192.0.2.1", "192.2.1.1",
+    "192.88.99.1", "192.168.1.1", "198.18.0.1", "198.19.255.254", "198.51.100.1",
+    "203.0.113.1", "224.0.0.1", "239.255.255.255", "240.0.0.1", "255.255.255.255",
+    // IPv6: unspecified, loopback, IPv4-embedded, ULA, link-local, multicast, reserved,
+    // documentation, 6to4 and the compressed-leading-zero regression from review.
+    "::", "::1", "::ffff:8.8.8.8", "::ffff:192.0.2.1", "fc00::1", "fd12:3456::1",
+    "fe80::1", "ff02::1", "100::1", "2001::1", "2001:db8::1", "2002::1",
+    "3fff::1", "::2000:0:0:1",
+  ];
+  for (const address of nonPublic) {
+    let transportCalls = 0;
+    const fake: AdapterEgressPort = {
+      resolve: async () => [address],
+      request: async () => { transportCalls++; return new Response("unexpected"); },
+    };
+    await expect(modelFromEnv(secureEnv, fake)!.generate(turn), `DNS answer ${address}`).rejects.toThrow(/public egress/);
+    expect(transportCalls, `DNS answer ${address}`).toBe(0);
+  }
+});
+
+it("accepts representative public IPv4 and IPv6 DNS answers", async () => {
+  const endpoint = "https://api.example.invalid/v1/chat/completions";
+  const secureEnv = { ...env(endpoint), OI_MODEL_APPROVED_ORIGIN: "https://api.example.invalid", OI_EGRESS_ALLOWLIST: "https://api.example.invalid" };
+  const body = 'data: {"choices":[{"delta":{"content":"fixture"}}]}\n\ndata: {"usage":{"prompt_tokens":1,"completion_tokens":2}}\n\ndata: [DONE]\n\n';
+  for (const address of ["1.1.1.1", "8.8.8.8", "2001:4860:4860::8888", "2606:4700:4700::1111"]) {
+    let pinned: string | undefined;
+    const fake: AdapterEgressPort = {
+      resolve: async () => [address],
+      request: async (_url, _init, pin) => { pinned = pin; return new Response(body, { headers: { "content-type": "text/event-stream" } }); },
+    };
+    const result = await modelFromEnv(secureEnv, fake)!.generate(turn);
+    expect(result.text, `DNS answer ${address}`).toBe("fixture");
+    expect(pinned, `DNS answer ${address}`).toBe(address);
+  }
+});
