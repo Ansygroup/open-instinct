@@ -172,6 +172,34 @@
     "superCli.stateLoad.1000_audit_rows": {
       "maxMeanMs": 25,
       "maxP95Ms": 50
+    },
+    "finance.sma.50000": {
+      "maxMeanMs": 25,
+      "maxP95Ms": 100
+    },
+    "finance.ema.50000": {
+      "maxMeanMs": 25,
+      "maxP95Ms": 100
+    },
+    "finance.rsi.50000": {
+      "maxMeanMs": 50,
+      "maxP95Ms": 200
+    },
+    "finance.macd.50000": {
+      "maxMeanMs": 100,
+      "maxP95Ms": 400
+    },
+    "finance.atr.50000": {
+      "maxMeanMs": 100,
+      "maxP95Ms": 400
+    },
+    "finance.bollingerBands.50000": {
+      "maxMeanMs": 150,
+      "maxP95Ms": 600
+    },
+    "finance.smaBacktest.50000": {
+      "maxMeanMs": 2500,
+      "maxP95Ms": 10000
     }
   }
 }

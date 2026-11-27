@@ -48,11 +48,31 @@ import { parseChatStream } from "../packages/http-adapters/dist/index.js";
 import { ContentHashArtifactStore, redactEvaluationFields, shadowModel } from "../packages/eval-harness/dist/index.js";
 
 import { loadSkillPlugin, skillSignaturePayload } from "../packages/plugin-skills/dist/index.js";
+import { atr, bollingerBands, ema, macd, rsi, runSmaCrossoverBacktest, sma } from "../packages/finance-fixtures/dist/index.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_BUDGET_PATH = path.join(REPO_ROOT, "bench", "budgets.json");
 
 export async function runCoreBenchSuite(bench = new MicroBench({ iterations: 80, warmupIterations: 15 })) {
+
+  // Seven finance hot paths each use 50,000 deterministic synthetic OHLCV bars.
+  // One unmeasured warm-up is followed by three measured samples; p50 is the median-of-three throughput run.
+  const financeCloses = Array.from({ length: 50_000 }, (_, i) => 100 + 0.0002 * i + 2.4 * Math.sin(i / 83) + 0.8 * Math.sin(i / 19));
+  const financeBars = financeCloses.map((close, i) => {
+    const open = i === 0 ? close : financeCloses[i - 1];
+    return { step: i, open, high: Math.max(open, close) + 0.35 + (i % 11) * 0.01,
+      low: Math.min(open, close) - 0.35 - (i % 7) * 0.01, close, volume: 100 + (i % 97) };
+  });
+  const financeTasks = [
+    ["finance.sma.50000", () => sma(financeCloses, 20)],
+    ["finance.ema.50000", () => ema(financeCloses, 20)],
+    ["finance.rsi.50000", () => rsi(financeCloses, 14)],
+    ["finance.macd.50000", () => macd(financeCloses, 12, 26, 9)],
+    ["finance.atr.50000", () => atr(financeBars, 14)],
+    ["finance.bollingerBands.50000", () => bollingerBands(financeCloses, 20, 2)],
+    ["finance.smaBacktest.50000", () => runSmaCrossoverBacktest({ bars: financeBars, initialCash: 1_000_000, fastPeriod: 20, slowPeriod: 50, quantity: 1 })],
+  ];
+  for (const [name, run] of financeTasks) bench.add(name, run, { iterations: 3, warmupIterations: 1 });
 
   // 1. TtlCache hit latency (200 samples + 40 warmup to stabilize JIT before measuring p95/p99)
   const cache = new TtlCache({ maxEntries: 512, defaultTtlMs: 60_000 });
