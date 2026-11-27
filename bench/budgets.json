@@ -84,6 +84,10 @@
     "outcomeLedger.replay.snapshot_plus_5": {
       "maxMeanMs": 2,
       "maxP95Ms": 5
+    },
+    "apiMcp.ownerChallengeAndDecision": {
+      "maxMeanMs": 0.4,
+      "maxP95Ms": 1
     }
   }
 }

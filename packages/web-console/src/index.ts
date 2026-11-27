@@ -1,13 +1,13 @@
 // Copyright (c) the project owner
 export type Locale = "en" | "es";
 import type { ConsoleSnapshot } from "@open-instinct/api-mcp";
-export type ConsoleState = ConsoleSnapshot & { readonly readOnly?: boolean };
+export type ConsoleState = ConsoleSnapshot & { readonly readOnly?: boolean; readonly ownerActions?: boolean };
 export type ConsoleAction = { kind: "chat"; text: string } |
-  { kind: "approve" | "reject" | "revoke"; id: string };
+  { kind: "approve" | "reject" | "revoke"; id: string; targetType?: "approval" | "skill" };
 export interface ConsolePort {
   snapshot(): ConsoleState;
   subscribe(onChange: (state: ConsoleState) => void): () => void;
-  dispatch(action: ConsoleAction): void;
+  dispatch(action: ConsoleAction): void | Promise<void>;
 }
 const copy = {
   en: { chat: "Chat", agents: "Live agent graph", timeline: "Run timeline", memory: "Memory why-trace", approvals: "Approvals", permissions: "Permissions", send: "Send", approve: "Approve", reject: "Reject", revoke: "Revoke", locale: "Language", error: "Action did not complete." },
@@ -34,9 +34,10 @@ export function renderMemory(state: ConsoleState, locale: Locale) {
 }
 export function renderInbox(state: ConsoleState, locale: Locale) {
   const t = copy[locale];
-  const button = (kind: "approve" | "reject" | "revoke", id: string) =>
-    state.readOnly ? "" : ` <button type="button" data-action="${kind}" data-id="${html(id)}">${t[kind]}</button>`;
-  return section(t.approvals, rows(state.approvals, a => html(a.label) + button("approve", a.id) + button("reject", a.id))) +
+  const button = (kind: "approve" | "reject" | "revoke", id: string, type: "approval" | "skill" = "approval") =>
+    state.readOnly && (!state.ownerActions || kind === "revoke") ? "" :
+      ` <button type="button" data-action="${kind}" data-id="${html(id)}" data-target-type="${type === "skill" ? "skill" : "approval"}">${type === "skill" && kind === "approve" ? (locale === "en" ? "Promote" : "Promover") : t[kind]}</button>`;
+  return section(t.approvals, rows(state.approvals, a => html(a.label) + button("approve", a.id, a.targetType) + button("reject", a.id, a.targetType))) +
     section(t.permissions, rows(state.permissions, p => html(p.label) + button("revoke", p.id)));
 }
 export function renderConsole(state: ConsoleState, locale: Locale = "en") {
@@ -54,8 +55,8 @@ export function mountConsole(root: HTMLElement, port: ConsolePort, initialLocale
     root.innerHTML = renderConsole(state, locale);
     if (draft) root.querySelector<HTMLInputElement>('input[name="message"]')!.value = draft;
   };
-  function dispatch(action: ConsoleAction) {
-    try { port.dispatch(action); } catch {
+  async function dispatch(action: ConsoleAction) {
+    try { await port.dispatch(action); } catch {
       const status = root.querySelector("[data-status]");
       if (status) status.textContent = copy[locale].error;
     }
@@ -74,7 +75,7 @@ export function mountConsole(root: HTMLElement, port: ConsolePort, initialLocale
     const button = target.closest<HTMLButtonElement>("button[data-action]");
     const kind = button?.dataset.action;
     const id = button?.dataset.id;
-    if (id && (kind === "approve" || kind === "reject" || kind === "revoke")) dispatch({ kind, id });
+    if (id && (kind === "approve" || kind === "reject" || kind === "revoke")) void dispatch({ kind, id, ...(button?.dataset.targetType === "skill" ? { targetType: "skill" } : {}) });
   };
   const change = (event: Event) => {
     const target = event.target;

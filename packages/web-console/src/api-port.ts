@@ -1,5 +1,5 @@
 // Copyright (c) the project owner
-import type { ConsolePort, ConsoleState } from "./index.js";
+import type { ConsoleAction, ConsolePort, ConsoleState } from "./index.js";
 
 type Observer = (state: ConsoleState) => void;
 const empty: ConsoleState = { chat: [], agents: [], timeline: [], memory: [], approvals: [], permissions: [], readOnly: true };
@@ -22,9 +22,10 @@ export class ApiConsolePort implements ConsolePort {
   readonly #listeners = new Set<Observer>();
   #timer?: ReturnType<typeof setInterval>;
   #active?: Promise<void>;
-  readonly #endpoint: string;
+  readonly #base: string;
+  readonly #busy = new Set<string>();
   readonly #request: typeof fetch;
-  constructor(private readonly options: { bearer: string; loopbackOrigin?: string; intervalMs?: number; fetch?: typeof fetch; onError?: (error: unknown) => void }) {
+  constructor(private readonly options: { bearer: string; ownerToken?: string; loopbackOrigin?: string; intervalMs?: number; fetch?: typeof fetch; onError?: (error: unknown) => void }) {
     if (!options.bearer || /\s/.test(options.bearer)) throw new Error("Set a local API bearer");
     if (options.loopbackOrigin) {
       const url = new URL(options.loopbackOrigin);
@@ -32,7 +33,7 @@ export class ApiConsolePort implements ConsolePort {
     }
     const interval = options.intervalMs ?? 1000;
     if (!Number.isSafeInteger(interval) || interval < 50 || interval > 60_000) throw new Error("Invalid console polling interval");
-    this.#endpoint = `${options.loopbackOrigin ?? ""}/console/state`;
+    this.#base = options.loopbackOrigin ?? "";
     this.#request = options.fetch ?? globalThis.fetch.bind(globalThis);
   }
   snapshot() { return structuredClone(this.#state); }
@@ -47,7 +48,28 @@ export class ApiConsolePort implements ConsolePort {
       if (!this.#listeners.size && this.#timer) { clearInterval(this.#timer); this.#timer = undefined; }
     };
   }
-  dispatch(): never { throw new Error("Live console endpoint is read-only"); }
+  dispatch(action?: ConsoleAction): Promise<void> {
+    if (!this.options.ownerToken || !action || (action.kind !== "approve" && action.kind !== "reject")) throw new Error("Live console action is read-only without owner authentication");
+    const type = action.targetType === "skill" ? "skill" : "approval";
+    const key = JSON.stringify([type, action.id]);
+    if (this.#busy.has(key)) throw new Error("Decision already in flight");
+    this.#busy.add(key);
+    return this.#sendDecision({ type, id: action.id, choice: action.kind }).finally(() => { this.#busy.delete(key); });
+  }
+  async #sendDecision(input: { type: "approval" | "skill"; id: string; choice: "approve" | "reject" }) {
+    const post = (path: string, body: unknown) => this.#request(`${this.#base}${path}`, {
+      method: "POST", signal: AbortSignal.timeout(5_000), redirect: "error", cache: "no-store", credentials: "omit",
+      headers: { authorization: `Bearer ${this.options.bearer}`, "x-oi-owner-token": this.options.ownerToken!, "content-type": "application/json" }, body: JSON.stringify(body),
+    });
+    const response = await post("/owner/challenge", input);
+    if (!response.ok) throw new Error(`Owner challenge failed (${response.status})`);
+    const { nonce } = await response.json() as { nonce?: unknown };
+    if (typeof nonce !== "string" || !/^[\w-]{32}$/.test(nonce)) throw new Error("Invalid owner challenge");
+    const decision = await post("/owner/decision", { ...input, nonce });
+    if (!decision.ok) throw new Error(`Owner decision failed (${decision.status})`);
+    if (this.#active) await this.#active.catch(() => {});
+    await this.refresh().catch(() => {}); // a refresh failure cannot undo a committed decision
+  }
   #poll() { void this.refresh().catch(error => { try { this.options.onError?.(error); } catch { /* observer error */ } }); }
   refresh(): Promise<void> {
     if (!this.#active) this.#active = this.#read().finally(() => { this.#active = undefined; });
@@ -57,10 +79,10 @@ export class ApiConsolePort implements ConsolePort {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 5_000);
     try {
-      const response = await this.#request(this.#endpoint, { headers: { authorization: `Bearer ${this.options.bearer}` }, signal: controller.signal,
+      const response = await this.#request(`${this.#base}/console/state`, { headers: { authorization: `Bearer ${this.options.bearer}` }, signal: controller.signal,
         redirect: "error", cache: "no-store", credentials: "omit" });
       if (!response.ok) throw new Error(`Console request failed (${response.status})`);
-      const parsed = parseSnapshot(await response.json());
+      const parsed = { ...parseSnapshot(await response.json()), ownerActions: Boolean(this.options.ownerToken) };
       const fingerprint = JSON.stringify(parsed);
       if (fingerprint === this.#fingerprint) return;
       this.#fingerprint = fingerprint;

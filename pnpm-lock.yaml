@@ -69,6 +69,9 @@ importers:
 
   packages/api-mcp:
     dependencies:
+      '@open-instinct/outcome-ledger':
+        specifier: workspace:*
+        version: link:../outcome-ledger
       '@open-instinct/owner-policy':
         specifier: workspace:*
         version: link:../owner-policy
@@ -604,6 +607,9 @@ importers:
         specifier: workspace:*
         version: link:../api-mcp
     devDependencies:
+      '@open-instinct/outcome-ledger':
+        specifier: workspace:*
+        version: link:../outcome-ledger
       '@types/node':
         specifier: ^22.15.0
         version: 22.20.5

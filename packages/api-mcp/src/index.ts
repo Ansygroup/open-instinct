@@ -1,10 +1,13 @@
 // Copyright (c) the project owner
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer, type RequestListener } from "node:http";
 import { createServer as createTlsServer } from "node:https";
 import { readFileSync } from "node:fs";
 import { isIP } from "node:net";
 import type { OwnerPolicyStore } from "@open-instinct/owner-policy";
+
+import { OwnerDecisionService } from "./owner-decisions.js";
+export * from "./owner-decisions.js";
 
 export const LOOPBACK = "127.0.0.1";
 export const PLACEHOLDER_BEARER = "LOCAL_TEST_TOKEN_PLACEHOLDER";
@@ -16,16 +19,17 @@ export interface ConsoleSnapshot {
   readonly agents: readonly { id: string; state: string; parentId?: string }[];
   readonly timeline: readonly { at: string; event: string }[];
   readonly memory: readonly { note: string; why: string }[];
-  readonly approvals: readonly { id: string; label: string }[];
+  readonly approvals: readonly { id: string; label: string; targetType?: "approval" | "skill" }[];
   readonly permissions: readonly { id: string; label: string }[];
 }
 export interface CatalogOptions {
   snapshot?: () => ConsoleSnapshot;
+  ownerDecisions?: OwnerDecisionService;
   network?: { authority: string; ownerPolicy: OwnerPolicyStore };
 }
 export interface CatalogRequest {
   readonly method: string; readonly path: string; readonly remoteAddress: string;
-  readonly host: string; readonly authorization?: string; readonly origin?: string; readonly body?: string;
+  readonly host: string; readonly authorization?: string; readonly ownerToken?: string; readonly origin?: string; readonly body?: string;
 }
 export interface CatalogResponse { readonly status: number; readonly body?: unknown }
 export type CatalogHandler = (req: CatalogRequest) => CatalogResponse;
@@ -33,7 +37,7 @@ export type CatalogHandler = (req: CatalogRequest) => CatalogResponse;
 /** The exact same handler is exercised by the fixture transport and HTTP adapter. */
 export function createCatalog(tools: readonly ToolInfo[], token = PLACEHOLDER_BEARER, options: CatalogOptions = {}): CatalogHandler {
   if (!token || /\s/.test(token)) throw new Error("Invalid local token setting");
-  const expected = Buffer.from(`Bearer ${token}`);
+  const expected = createHash("sha256").update(`Bearer ${token}`).digest();
   const snapshot = structuredClone(tools);
   return (req) => {
     const network = options.network;
@@ -44,13 +48,20 @@ export function createCatalog(tools: readonly ToolInfo[], token = PLACEHOLDER_BE
     if (!trusted || (req.origin !== undefined && req.origin !== `${scheme}://${req.host}`)) {
       return { status: 403, body: { error: "untrusted host or origin" } };
     }
-    const actual = Buffer.from(req.authorization ?? "");
-    if (actual.length !== expected.length || !timingSafeEqual(expected, actual)) {
+    const actual = createHash("sha256").update(req.authorization ?? "").digest();
+    if (!timingSafeEqual(expected, actual)) {
       return { status: 401, body: { error: "bearer required" } };
     }
     if (req.method === "GET" && req.path === "/tools") return { status: 200, body: { tools: structuredClone(snapshot) } };
     if (req.method === "GET" && req.path === "/console/state" && options.snapshot) {
       return { status: 200, body: options.snapshot() };
+    }
+    if (req.method === "POST" && (req.path === "/owner/challenge" || req.path === "/owner/decision")) {
+      if (!options.ownerDecisions) return { status: 404 };
+      if (Buffer.byteLength(req.body ?? "") > MAX_BODY) return { status: 413 };
+      let input: unknown;
+      try { input = JSON.parse(req.body ?? ""); } catch { return { status: 400, body: { error: "Invalid JSON" } }; }
+      return options.ownerDecisions.handle(req.path === "/owner/challenge" ? "challenge" : "decision", req.ownerToken, input);
     }
     if (req.method !== "POST" || req.path !== "/mcp") return { status: 404, body: { error: "not found" } };
     if (Buffer.byteLength(req.body ?? "") > MAX_BODY) return { status: 413 };
@@ -66,6 +77,10 @@ export function createCatalog(tools: readonly ToolInfo[], token = PLACEHOLDER_BE
     if (id === undefined) return { status: 202 };
     if (msg.method === "initialize") return result(id, { result: { protocolVersion: PROTOCOL, capabilities: { tools: {} }, serverInfo: { name: "open-instinct-local", version: "0.1.0" } } });
     if (msg.method === "tools/list") return result(id, { result: { tools: structuredClone(snapshot) } });
+    if (options.ownerDecisions && (msg.method === "owner/challenge" || msg.method === "owner/decision")) {
+      const reply = options.ownerDecisions.handle(msg.method === "owner/challenge" ? "challenge" : "decision", req.ownerToken, msg.params);
+      return reply.status === 200 ? result(id, { result: reply.body }) : error(id, -32000, `Owner request rejected (${reply.status})`);
+    }
     if (msg.method === "ping") return result(id, { result: {} });
     return error(id, -32601, "Method not found");
   };
@@ -98,7 +113,7 @@ function listener(handle: CatalogHandler, loopback: boolean): RequestListener {
         chunks.push(bytes);
       }
       const result = handle({ method: req.method ?? "", path: req.url ?? "", remoteAddress: req.socket.remoteAddress ?? "",
-        host: req.headers.host ?? "", authorization: req.headers.authorization, origin: req.headers.origin,
+        host: req.headers.host ?? "", authorization: req.headers.authorization, origin: req.headers.origin, ownerToken: typeof req.headers["x-oi-owner-token"] === "string" ? req.headers["x-oi-owner-token"] : undefined,
         body: Buffer.concat(chunks).toString("utf8") });
       res.writeHead(result.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
       res.end(result.body === undefined ? undefined : JSON.stringify(result.body));
@@ -115,19 +130,22 @@ export function listenLoopback(handle: CatalogHandler, port: number) {
 
 /** Owner opt-in plus explicitly configured TLS for non-loopback. No credentials are embedded. */
 export function listenConfiguredCatalog(options: { tools: readonly ToolInfo[]; port: number; snapshot?: () => ConsoleSnapshot;
-  ownerPolicy: OwnerPolicyStore; env?: Readonly<Record<string, string | undefined>> }) {
+  ownerPolicy: OwnerPolicyStore; ownerDecisions?: ConstructorParameters<typeof OwnerDecisionService>[1]; env?: Readonly<Record<string, string | undefined>> }) {
   const env = options.env ?? process.env;
   const token = env.OI_API_BEARER_TOKEN;
   if (!token) throw new Error("Set OI_API_BEARER_TOKEN");
   const bind = env.OI_API_BIND_ADDRESS ?? LOOPBACK;
-  if (bind === LOOPBACK) return listenLoopback(createCatalog(options.tools, token, { snapshot: options.snapshot }), options.port);
+  const ownerToken = env.OI_API_OWNER_TOKEN;
+  if (options.ownerDecisions && (!ownerToken || ownerToken === token)) throw new Error("Set a distinct OI_API_OWNER_TOKEN");
+  const ownerDecisions = options.ownerDecisions && ownerToken ? new OwnerDecisionService(ownerToken, options.ownerDecisions) : undefined;
+  if (bind === LOOPBACK) return listenLoopback(createCatalog(options.tools, token, { snapshot: options.snapshot, ownerDecisions }), options.port);
   if (!options.ownerPolicy.allowsApiNetworkExposure()) throw new Error("Owner has not enabled non-loopback exposure");
   const authority = env.OI_API_PUBLIC_AUTHORITY;
   const cert = env.OI_API_TLS_CERT_PATH;
   const key = env.OI_API_TLS_KEY_PATH;
-  if (!isIP(bind) || !authority || !/^[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$/.test(authority) || !cert || !key || token === PLACEHOLDER_BEARER) {
+  if (!isIP(bind) || !authority || !/^[a-zA-Z0-9.-]+(?::[0-9]{1,5})?$/.test(authority) || !cert || !key || token === PLACEHOLDER_BEARER || ownerToken === "LOCAL_OWNER_TOKEN_PLACEHOLDER") {
     throw new Error("Non-loopback requires explicit address, public authority, TLS paths and a non-placeholder bearer");
   }
-  const handle = createCatalog(options.tools, token, { snapshot: options.snapshot, network: { authority, ownerPolicy: options.ownerPolicy } });
+  const handle = createCatalog(options.tools, token, { snapshot: options.snapshot, ownerDecisions, network: { authority, ownerPolicy: options.ownerPolicy } });
   return createTlsServer({ cert: readFileSync(cert), key: readFileSync(key), minVersion: "TLSv1.2", requestTimeout: 15_000, headersTimeout: 5_000 }, listener(handle, false)).listen(options.port, bind);
 }

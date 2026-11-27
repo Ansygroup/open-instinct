@@ -32,7 +32,7 @@ import { createEffectWakeScheduler, JsonlOutcomeJournal, OutcomeLedger, SelfAudi
 import { calibrateReplay, RegretVetoPredictor } from "../packages/regret-model/dist/index.js";
 import { SkillLab } from "../packages/skill-lab/dist/index.js";
 
-import { createCatalog, MockCatalogTransport, PLACEHOLDER_BEARER } from "../packages/api-mcp/dist/index.js";
+import { createCatalog, MockCatalogTransport, OwnerDecisionService, PLACEHOLDER_BEARER, PLACEHOLDER_OWNER_TOKEN } from "../packages/api-mcp/dist/index.js";
 import { ApiConsolePort, renderConsole } from "../packages/web-console/dist/index.js";
 
 import { parseChatStream } from "../packages/http-adapters/dist/index.js";
@@ -244,6 +244,14 @@ export async function runCoreBenchSuite() {
   const agents = Array.from({ length: 20 }, (_, i) => ({ id: `worker-${i}`, state: "waiting", parentId: "lead" }));
   const view = { chat: [], agents, timeline: [], memory: [], approvals: [], permissions: [] };
   bench.add("webConsole.render.20_agents", () => renderConsole(view));
+
+  bench.add("apiMcp.ownerChallengeAndDecision", () => {
+    const service = new OwnerDecisionService(PLACEHOLDER_OWNER_TOKEN, { ledger: new OutcomeLedger(), ownerId: "fixture",
+      getPending: (_type, id) => ({ type: "approval", id }), nowMs: () => 100 });
+    const input = { type: "approval", id: "fixture", choice: "approve" };
+    const { nonce } = service.handle("challenge", PLACEHOLDER_OWNER_TOKEN, input).body;
+    if (service.handle("decision", PLACEHOLDER_OWNER_TOKEN, { ...input, nonce }).status !== 200) throw new Error("bench decision failed");
+  });
 
   const snapshotTransport = new MockCatalogTransport(createCatalog([], PLACEHOLDER_BEARER, { snapshot: () => view }));
   const consolePort = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async (url, opts) => {

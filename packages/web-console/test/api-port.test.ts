@@ -1,5 +1,6 @@
 import { once } from "node:events";
-import { createCatalog, listenLoopback, PLACEHOLDER_BEARER, type ConsoleSnapshot } from "@open-instinct/api-mcp";
+import { createCatalog, listenLoopback, PLACEHOLDER_BEARER, OwnerDecisionService, PLACEHOLDER_OWNER_TOKEN, type ConsoleSnapshot } from "@open-instinct/api-mcp";
+import { OutcomeLedger } from "@open-instinct/outcome-ledger";
 import { expect, it } from "vitest";
 import { ApiConsolePort, renderConsole } from "../src/index.js";
 
@@ -32,4 +33,25 @@ it("rejects malformed fixture payloads without replacing the last snapshot", asy
   const port = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async () => Response.json({ ...fixture, timeline: [null] }) });
   await expect(port.refresh()).rejects.toThrow(/Invalid console snapshot/);
   expect(port.snapshot().timeline).toEqual([]);
+});
+
+it("renders owner promotion and sends an authenticated challenge and decision over the fixture transport", async () => {
+  const ledger = new OutcomeLedger();
+  let promoted = false;
+  const service = new OwnerDecisionService(PLACEHOLDER_OWNER_TOKEN, { ledger, ownerId: "fixture-owner",
+    getPending: (type, id) => type === "skill" && id === "fixture" && !promoted ? { type, id, taskId: "review" } : undefined,
+    commitSkill: () => { promoted = true; } });
+  const catalog = createCatalog([], PLACEHOLDER_BEARER, { ownerDecisions: service, snapshot: () => ({ ...fixture,
+    approvals: promoted ? [] : [{ id: "fixture", label: "Review candidate", targetType: "skill" }] }) });
+  const port = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, ownerToken: PLACEHOLDER_OWNER_TOKEN, fetch: async (url, init) => {
+    const headers = new Headers(init?.headers);
+    const response = catalog({ method: init?.method ?? "GET", path: String(url), remoteAddress: "127.0.0.1", host: "127.0.0.1",
+      authorization: headers.get("authorization") ?? undefined, ownerToken: headers.get("x-oi-owner-token") ?? undefined, body: String(init?.body ?? "") });
+    return Response.json(response.body, { status: response.status });
+  } });
+  await port.refresh();
+  expect(renderConsole(port.snapshot())).toContain("Promote</button>");
+  await port.dispatch({ kind: "approve", id: "fixture", targetType: "skill" });
+  expect(promoted).toBe(true);
+  expect(port.snapshot().approvals).toEqual([]);
 });
