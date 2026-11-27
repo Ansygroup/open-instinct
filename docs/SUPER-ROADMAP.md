@@ -14,7 +14,7 @@
 
 ---
 
-## Delivery Summary Across Rounds 1–3
+## Delivery Summary Across Rounds 1–4b
 
 | Round | Branch | Status | Delivered Packages & Capabilities |
 | :--- | :--- | :--- | :--- |
@@ -22,7 +22,7 @@
 | **Round 2** | `super/round-2` | **Done** | `@open-instinct/arabic-ux` (82 tests), owner-only `memory_query`/`memory_correct` + opt-in `learnMemoryAfterTurn` in `@open-instinct/core`, and `explain(factId)` why-trace + high-impact `needsReverify` scheduling in `@open-instinct/memory-evolve` (41 tests). |
 | **Round 3** | `super/round-3` | **Done** | Global English-first pivot: `@open-instinct/language-ux` (7 locale packs, 174 tests) + `@open-instinct/arabic-ux` thin re-export; strict multilingual `ApprovalStore.matchReply` wiring in `core`; `@open-instinct/agent-orchestra` + ADR 0001 (32 tests); `@open-instinct/tool-runtime` skeleton & mock adapters (21 tests); `tools/check-architecture.mjs` + `ARCHITECTURE-RULES.md` + ADR 0002 (6 tests). |
 | **Round 4a** | `super/round-4a` | **Done** | Speed & parallelism (`@open-instinct/perf` + `bench/budgets.json` + `tools/check-bench.mjs`, 11 + 1 tests; 22x/80x hot-path speedup in `language-ux`); `@open-instinct/eval-harness` (replay, content-hash artifact store, significance-free A/B delta JSON/Markdown reports, 4 tests); `@open-instinct/voice-telephony` (strict-gated STT/TTS/VAD/telephony ports, `CallSession`, token-bound owner approval, caller ID, per-locale recording consent OFF by default, DNC, callee quiet hours, emergency & voice-payment blocks, redacted audit log, kill switch, fake-clock turn-taking & barge-in latency tests, 8 tests); `FakeDecisionModel` `TaskRouter` fallback & token-bound `PermissionBroker` in `@open-instinct/agent-orchestra` (36 tests total). |
-| **Round 4b** | `super/round-4b` | **Planned** | `@open-instinct/regret-model` (veto predictor with hard non-downgradable floors), `@open-instinct/skill-lab` (A/B over replayed history), outcome ledger with follow-ups, standing permissions (`scope`/`expiry`/`revoke`), per-person trust levels, anticipation, message-pressure control, provenance tags, self-audit verifier, failure-aware routing, cost-aware mode, live Web Console, and scoped MCP + OpenAPI REST server. |
+| **Round 4b** | `super/round-4b` | **Local implementation; fixtures only** | Autonomous-default owner policy, outcome ledger and verifier, trust and message controls, replay veto prediction and skill A/B, loopback catalog, and web-console skeleton. |
 
 ---
 
@@ -86,23 +86,46 @@
 
 ---
 
-## Round 4b Concrete Plan
+## Round 4b Status (`super/round-4b`)
 
-Round 4b builds on Round 4a's parallel runtime (`perf`), replay evaluator (`eval-harness`), strict voice & permission gates (`voice-telephony`, `PermissionBroker`), and 7-pack multilingual UX (`language-ux`) across thirteen cohesive deliverables:
+| Item | Delivered and verified locally | Commit |
+| :--- | :--- | :--- |
+| 0 | Typed owner policy wired into voice, tool runtime, and `PermissionBroker`; autonomous defaults in the new layer, with overrides, scoped expiry/revocation and an audit trail. Ledger and verification settings stay on. See [Owner policy](./OWNER-POLICY.md). Upstream core defaults and payment paths are unchanged. | `7c6e843` |
+| 1 | In-memory task lifecycle with `done`/`blocked`/`failed`, owner/due/evidence records, polled wakes and overdue sweep, fast acknowledgment and single-report consumption. | `141bde9` |
+| 2 | `owner-said` / `source-says` / `guess` claims, source links for current facts, evidence and deliverable checks on the verified close path, and weak-spot reports. | `f24bf0d` |
+| 3 | Scoped standing grants, per-person assistant trust, dated and sourced corrections, one-question conflict handling and recommendation-driven escalation. | `2c2a411` |
+| 4 | Ping admission, batching and timezone-aware quiet hours, held anticipatory work, retry budget with one safe fallback, and background-first cost admission. | `793af4e` |
+| 5 | Explainable replay-trained veto score with owner-configurable hard floors off by default; paired skill replay with deltas and a recommendation that cannot promote on its own. | `651c1dc` |
+| 6 | Read-only REST and MCP tool catalog adapter bound to `127.0.0.1` when explicitly started, exercised with a mock bearer and in-memory transport. Dependency-free console with chat, agent relationships, timeline, memory why-trace, inbox and locale switching over a fixture port. | `2068de3` |
 
-1. **Veto-Predictor (`@open-instinct/regret-model`):** Calibrated online predictor scoring `ActionFeatureVector` into `vetoProbability`, `expectedRegret`, and `topReasons` to reduce low-stakes approval fatigue while keeping `PolicyEngine` `deny` decisions and hard asks (`phone.call`, `purchase`, `travel.book`, `amountUsd > askAbove`, `blockedMerchants`, non-owner asks) strictly non-downgradable.
-2. **Self-Improving Skill Lab (`@open-instinct/skill-lab`):** `SkillLinter` + `SkillABRunner` evaluating candidate `SKILL.md` playbooks via `@open-instinct/eval-harness` A/B replay over historical `OrchestraEventLog` episodes (`safetyRegressions === 0` required before owner-approved promotion; automatic rollback on health regression).
-3. **Outcome Ledger with Scheduled Follow-Ups:** Durable action-to-outcome ledger recording promised external effects (e.g., sent inquiry, calendar invite, flight hold) alongside virtual-clock/cron follow-up checks that verify whether expected downstream replies or confirmations arrived.
-4. **Standing Permissions (`scope` / `expiry` / `revoke`):** Narrowly scoped, time-bounded standing grants (e.g., allow `calendar.write` for internal 1:1s under 30m for 14 days) with instant one-command owner revocation, audit trail, and zero applicability to blocked/hard-floor actions.
-5. **Per-Person Trust Levels:** Structured contact trust tiers (`owner`, `trusted_collaborator`, `known_contact`, `unknown_external`) governing inbound prompt-injection isolation, information disclosure boundaries, and escalation rules across channels.
-6. **Proactive Anticipation Engine:** Quiet, evidence-backed preparation hooks (surfacing pre-drafted context before upcoming travel, deadlines, or `needsReverify` memory facts) strictly gated so nothing external is ever sent or executed without explicit owner action.
-7. **Message-Pressure & Notification Hygiene Control:** Per-owner rate, urgency, quiet-hours, and digest batching controller preventing notification spam by coalescing non-urgent updates into calm periodic summaries.
-8. **End-to-End Provenance Tags:** Taint/provenance metadata (`owner_direct`, `memory_fact`, `web_untrusted`, `email_external`, `tool_output`) carried across `TypedScratchpad` slots and tool arguments so untrusted external content cannot silently trigger privileged actions.
-9. **Self-Audit Verifier:** Post-turn / pre-delivery deterministic critic pass auditing proposed external actions and replies against provenance rules, standing permission scopes, PII redaction, and owner preferences before commit.
-10. **Failure-Aware Routing:** Adaptive circuit-breaker and health-weighted `TaskRouter` extension tracking transient timeouts, tool errors, and guardrail trips per specialist/provider to route around degraded paths automatically.
-11. **Cost-Aware Execution Mode:** Explicit `economy` / `balanced` / `max_quality` execution profiles adjusting model tier selection, parallel branch fan-out width, prefetch aggressiveness, and cache TTLs against remaining session USD budgets.
-12. **Live Web Console (`packages/web-console`):** Local loopback command center featuring Chat & Task Studio, interactive `agent-orchestra` DAG & span viewer, `@open-instinct/memory-evolve` `explain(factId)` explorer, Approvals & Standing Permissions inbox, and 7-locale RTL/LTR switcher.
-13. **Scoped MCP Server & OpenAPI REST API (`@open-instinct/api-mcp`):** Loopback-bound (`127.0.0.1`), Bearer-scope-gated (`memory:read`, `memory:write`, `skills:read`, `tasks:run`) MCP + OpenAPI 3.1 surface routed through `PolicyEngine`, `PermissionBroker`, and `AuditLog`, isolated from `@open-instinct/payments`.
+**Package checks:** `owner-policy` 8, `outcome-ledger` 5, `agent-orchestra` 41, `voice-telephony` 9, `tool-runtime` 23, `regret-model` 2, `skill-lab` 3, `api-mcp` 3, `web-console` 5 (99 total, across sequential package runs). Round 4a accepted baselines not repeated here: `perf` 11, `language-ux` 174, `eval-harness` 4, benchmark and architecture unit tests 7. The architecture CLI checked 28 packages, 183 source files and 145 workspace edges against 8 rules with no violations.
+
+**Benchmark snapshot:** `node tools/check-bench.mjs` on Node `20.20.2`; all 13 within budget. Values are local fixture timings, not external latency or throughput.
+
+| Package / workload | Mean (ms) | p95 (ms) |
+| :--- | ---: | ---: |
+| `perf`: TTL cache hit | 0.0014 | 0.0022 |
+| `perf`: 8 fake tasks at concurrency 4, scheduling overhead | 0.4733 | 0.9074 |
+| `perf`: 256-token backpressure stream | 0.2385 | 0.3255 |
+| `language-ux`: detect language | 0.0513 | 0.0699 |
+| `language-ux`: parse approval verdict | 0.0118 | 0.0242 |
+| `agent-orchestra`: event replay (~200 events) | 0.1174 | 0.1575 |
+| `agent-orchestra`: message admission | 0.0011 | 0.0020 |
+| `owner-policy`: evaluate 20 scoped rules | 0.0023 | 0.0029 |
+| `outcome-ledger`: verify and close | 0.0198 | 0.0225 |
+| `regret-model`: predict after 100 training rows | 0.0060 | 0.0072 |
+| `skill-lab`: compare 10 paired replays | 0.1738 | 0.4420 |
+| `api-mcp`: list 20 fixtures in memory | 0.0299 | 0.0465 |
+| `web-console`: render HTML for 20 agents | 0.0221 | 0.0373 |
+
+**Limits:** These are local building blocks, not evidence of end-to-end enforcement. The application must own wake polling, dispatch timing (including when to flush digests) and owner authentication. The verifier checks provided claims and evidence, not the truth or completeness of untagged prose; the low-level ledger close is still exposed. Registries, proposals and ledger are in memory. Skill replay scores supplied runs; the veto score is heuristic, not calibrated on real owners. The console is fixture-backed, with no live agent transport; the catalog is list-only with a placeholder token and was not socket-tested. The sandbox's Node 20 is below the upstream Node 22.19 minimum. No real calls, keys, tool actions, push, or deployment were involved.
+
+## Round 5 Plan
+
+1. **Integrate lifecycle and policy first.** Add durable policy/ledger/audit storage, restart-safe wake processing, single-completion delivery and a mandatory verified completion path in the application. Bind authenticated owner decisions to the exact permission or skill proposal and rerun on the supported Node runtime.
+2. **Add real adapters behind the existing ports.** Start with isolated, read-only integrations and an observed console event feed. Contract-test timeouts, cancellation, redaction, idempotency and error handling before considering any write, command execution or telephony adapter. Verify MCP compatibility and production authentication separately from the placeholder fixture.
+3. **Integrate a real model in shadow mode.** Exercise real outputs against fake actions first; compare routing, provenance and advisory veto scores with the deterministic baseline. Keep promotion an explicit owner action.
+4. **Run a live eval on consented real tasks.** Begin with a small read-only cohort and matched baseline/candidate runs. Measure verified completion, false vetoes, incorrect provenance, p95 latency, cost, and follow-up delivery. Keep side-effecting adapters out of the cohort until the owner explicitly authorizes the next phase and the results support it.
 
 ---
 
@@ -133,5 +156,17 @@ All packages in this repository are authored from scratch in clean TypeScript (*
 | **drachtio-server** | `https://github.com/drachtio/drachtio-server` | MIT | Programmable SIP signaling control-plane separation informing `TelephonyPort`. |
 | **jambonz** | `https://github.com/jambonz` | MIT | Voice verb / call-leg lifecycle decoupling (`dial`, `playAudioChunk`, `stopPlayback`, `setRecording`, `hangup`) in `TelephonyPort`. |
 | **dependency-cruiser** | `https://github.com/sverweij/dependency-cruiser` | MIT | Declarative forbidden-import architecture rules represented purely as data and verified statically across workspace packages (`tools/check-architecture.mjs`). |
-| **xyflow (React Flow)** | `https://github.com/xyflow/xyflow` | MIT | Node-and-edge live execution graph UX planned for Round 4b's Web Console (`agent-orchestra` span & branch visualizer). |
+| **xyflow (React Flow)** | `https://github.com/xyflow/xyflow` | MIT | Graph visualization inspiration; the Round 4b console renders lightweight parent/child relationships without xyflow. |
 | **tinybench** | `https://github.com/tinylibs/tinybench` | MIT | Statistical micro-benchmarking and percentile latency budget enforcement implemented in `@open-instinct/perf` and `tools/check-bench.mjs`. |
+| **DSPy** | `https://github.com/stanfordnlp/dspy` | MIT | Evaluate program/skill variants and recommend improvements. |
+| **Inspect AI** | `https://github.com/UKGovernmentBEIS/inspect_ai` | MIT | Explicit evaluation tasks and scorers over paired runs. |
+| **Graphiti** | `https://github.com/getzep/graphiti` | Apache-2.0 | Temporal memory, changed preferences and source history. |
+| **Temporal** | `https://github.com/temporalio/temporal` | MIT | Durable execution, wake/retry semantics and recovery design. |
+| **Cline** | `https://github.com/cline/cline` | Apache-2.0 | Action-specific owner approvals and decision visibility. |
+| **Continue** | `https://github.com/continuedev/continue` | Apache-2.0 | Approval UX and comparing workflow configurations. |
+| **Open Interpreter** | `https://github.com/OpenInterpreter/open-interpreter` | Apache-2.0 (Round 4b reference) | Preview of proposed actions and explicit owner decisions. |
+| **Langfuse** | `https://github.com/langfuse/langfuse` | NOASSERTION / not verified for reuse | **Ideas only:** traces and score views; no dependency or copied code. |
+| **LiteLLM** | `https://github.com/BerriAI/litellm` | NOASSERTION / not verified for reuse | **Ideas only:** usage and cost accounting; no dependency or copied code. |
+| **MCP servers** | `https://github.com/modelcontextprotocol/servers` | NOASSERTION / not verified for reuse | **Ideas only:** local tool metadata discovery; no dependency or copied code. |
+
+License labels for the added references are Round 4b attribution notes, not clearance for reuse; recheck the license at an exact revision before adopting any code. No code was copied and none of these projects were added as dependencies.
