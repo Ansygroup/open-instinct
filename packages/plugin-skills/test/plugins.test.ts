@@ -23,6 +23,18 @@ it("loads, registers and runs both fixture sample skills without any provider", 
     }
   }
 });
+it("ships five versioned, data-only skills that pass their fixture examples", () => {
+  for (const id of ["docs-lookup", "browser-inspect", "ui-assert", "memory-recall", "run-trace-summary"]) {
+    const plugin = loadSkillPlugin(sample(id, "1.0.0"));
+    expect(plugin.manifest.id).toBe(id);
+    expect(plugin.manifest.version).toBe("1.0.0");
+    for (const fixture of plugin.tests) {
+      const result = runPluginFixture(plugin, fixture, policy);
+      for (const expected of fixture.expectContains) expect(result.text).toContain(expected);
+    }
+  }
+});
+
 it("rejects executable entry paths, malformed signature placeholders, and undeclared tools", () => {
   const dir = mkdtempSync(join(tmpdir(), "mock-plugin-"));
   try {
