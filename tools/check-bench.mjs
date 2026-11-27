@@ -28,7 +28,7 @@ import {
   TtlCache,
 } from "../packages/perf/dist/index.js";
 import { detectLanguage, parseApprovalVerdict } from "../packages/language-ux/dist/index.js";
-import { MessagePressureController, OrchestraEventLog, replayEventLog } from "../packages/agent-orchestra/dist/index.js";
+import { buildSpanTree, MessagePressureController, OrchestraEventLog, replayEventLog, replayTraceBundle, serializeTraceBundle } from "../packages/agent-orchestra/dist/index.js";
 import { OwnerPolicyStore } from "../packages/owner-policy/dist/index.js";
 import { createEffectWakeScheduler, JournalEffectReceiver, JsonlOutcomeJournal, OutcomeLedger, SelfAuditVerifier } from "../packages/outcome-ledger/dist/index.js";
 
@@ -170,6 +170,36 @@ export async function runCoreBenchSuite(bench = new MicroBench({ iterations: 80,
   bench.add("orchestra.replayEventLog.200_events", () => {
     return replayEventLog(frozenEvents);
   });
+
+  const traceLog = new OrchestraEventLog("bench-trace", [], { maxEvents: 512 });
+  traceLog.append({ timestampMs: 0, kind: "span.started", spanId: "run", payload: { name: "Run", spanKind: "run" } });
+  for (let agent = 0; agent < 10; agent++) {
+    const agentId = `agent-${agent}`;
+    traceLog.append({ timestampMs: 1, kind: "span.started", spanId: agentId, agentId, payload: { name: `Agent ${agent}`, spanKind: "agent", parentSpanId: "run" } });
+    for (let tool = 0; tool < 10; tool++) {
+      const spanId = `tool-${agent}-${tool}`;
+      traceLog.append({ timestampMs: 2 + tool, kind: "span.started", spanId, agentId,
+        payload: { name: `Tool ${tool}`, spanKind: "tool", parentSpanId: agentId } });
+    }
+  }
+  for (let agent = 0; agent < 10; agent++) {
+    const agentId = `agent-${agent}`;
+    for (let tool = 0; tool < 10; tool++) traceLog.append({ timestampMs: 20, kind: "span.ended", spanId: `tool-${agent}-${tool}`, agentId, payload: { status: "ok" } });
+    traceLog.append({ timestampMs: 21, kind: "span.ended", spanId: agentId, agentId, payload: { status: "ok" } });
+  }
+  traceLog.append({ timestampMs: 22, kind: "span.ended", spanId: "run", payload: { status: "ok" } });
+  const traceSpans = Object.values(traceLog.project().spans);
+  const traceBundle = serializeTraceBundle(traceLog.runId, traceLog.events());
+  bench.add("orchestra.spanTree.build.111_spans", () => {
+    const tree = buildSpanTree(traceSpans);
+    if (tree.length !== 1 || tree[0]?.children.length !== 10 || tree[0]?.children[0]?.children.length !== 10) throw new Error("trace-tree benchmark fixture mismatch");
+    return tree;
+  }, { iterations: 40, warmupIterations: 10 });
+  bench.add("orchestra.traceBundle.replay.111_spans", () => {
+    const replayed = replayTraceBundle(traceBundle);
+    if (Object.keys(replayed.state.spans).length !== 111 || replayed.tree.length !== 1 || replayed.tree[0]?.children.length !== 10) throw new Error("trace replay benchmark fixture mismatch");
+    return replayed;
+  }, { iterations: 40, warmupIterations: 10 });
 
   bench.add("orchestra.eventLog.append.1024_bounded", () => {
     const bounded = new OrchestraEventLog("bench-window", [], { maxEvents: 256 });

@@ -25,6 +25,14 @@
       "maxMeanMs": 1.5,
       "maxP95Ms": 4.0
     },
+    "orchestra.spanTree.build.111_spans": {
+      "maxMeanMs": 5.0,
+      "maxP95Ms": 15.0
+    },
+    "orchestra.traceBundle.replay.111_spans": {
+      "maxMeanMs": 25.0,
+      "maxP95Ms": 60.0
+    },
     "ownerPolicy.evaluate.20_rules": {
       "maxMeanMs": 0.05,
       "maxP95Ms": 0.15
