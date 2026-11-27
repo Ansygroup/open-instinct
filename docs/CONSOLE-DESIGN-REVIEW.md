@@ -21,3 +21,7 @@ Started `./open-instinct-super start 0` against a new temporary journal and fetc
 3. **Make decisions easy to find and identify.** Put approvals before generic activity, label each action with its target, and show why a read-only viewer cannot act. Use isolated direction for mixed-language approval text.
 
 Round 10 acceptance should include screen-reader announcements without repeated poll chatter, tab/shift-tab through a disappearing approval, a 320 px viewport with long Arabic/Latin labels, focus and contrast in forced-colors mode, and manual verification of the task/decision distinction. None of these were browser-verified in Round 9.
+
+## Implementation and validation
+
+The three Round 9 priorities landed in `0b4c62f`. `pnpm --reporter=silent --filter @open-instinct/web-console test` passed 13 tests across API-port, component and DOM-shim files; the web-console and super-cli builds passed. These tests validate rendering/state transitions and focus bookkeeping against fixtures, not an actual browser accessibility tree or pixel layout. The packaged console was started and fetched on loopback with a fresh temporary state directory; no provider was contacted and no screenshot could be taken because no browser was installed.
