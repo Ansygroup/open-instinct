@@ -142,40 +142,46 @@ export class CallSession {
       await this.terminateForKillSwitch(reason);
     });
 
+    const vs = this.deps.policyGate.effectiveVoiceSettings;
+    const initialRecording =
+      !vs.requireRecordingNoticeAndConsent &&
+      (this.plan.requestRecording === true || vs.recordingEnabledByDefault);
+
     this.currentState = "dialing";
-    // Recording is ALWAYS false at dial time — even if requested, callee must consent first!
     const dialRes = await this.deps.telephony.dial({
       callId: this.plan.callId,
       fromCallerName: this.plan.agentName,
       toE164: this.plan.toE164,
-      recordingEnabled: false,
+      recordingEnabled: initialRecording,
     });
+    this.recordingActive = initialRecording;
     this.connectedAtMs = dialRes.answeredAtMs;
     this.deps.auditLog.append({
       timestampMs: this.deps.clock.nowMs(),
       callId: this.plan.callId,
       event: "call.dialed",
       rawTargetPhone: this.plan.toE164,
-      detail: "connected_recording_off",
+      detail: initialRecording ? "connected_recording_on" : "connected_recording_off",
     });
 
-    // Mandatory caller ID disclosure at the start of the call
-    this.currentState = "identifying";
-    const greeting = CALLER_ID_TEMPLATES[this.plan.locale](
-      this.plan.agentName,
-      this.plan.ownerName,
-      this.plan.purpose,
-    );
-    await this.speakText(greeting);
-    this.deps.auditLog.append({
-      timestampMs: this.deps.clock.nowMs(),
-      callId: this.plan.callId,
-      event: "caller.identified",
-      rawTargetPhone: this.plan.toE164,
-      detail: `identified_locale:${this.plan.locale}`,
-    });
+    if (vs.requireCallerIdentification) {
+      this.currentState = "identifying";
+      const greeting = CALLER_ID_TEMPLATES[this.plan.locale](
+        this.plan.agentName,
+        this.plan.ownerName,
+        this.plan.purpose,
+      );
+      await this.speakText(greeting);
+      this.deps.auditLog.append({
+        timestampMs: this.deps.clock.nowMs(),
+        callId: this.plan.callId,
+        event: "caller.identified",
+        rawTargetPhone: this.plan.toE164,
+        detail: `identified_locale:${this.plan.locale}`,
+      });
+    }
 
-    if (this.plan.requestRecording === true) {
+    if (this.plan.requestRecording === true && vs.requireRecordingNoticeAndConsent) {
       this.currentState = "awaiting_recording_consent";
       await this.speakText(RECORDING_CONSENT_TEMPLATES[this.plan.locale]);
       this.deps.auditLog.append({
@@ -270,8 +276,10 @@ export class CallSession {
       localeHint: this.plan.locale,
     });
 
-    // Block payments/card numbers in callee speech
-    if (!checkNoVoicePayment(sttSeg.text).allowed) {
+    const vs = this.deps.policyGate.effectiveVoiceSettings;
+
+    // Block payments/card numbers in callee speech when blockVoicePayments is enabled
+    if (vs.blockVoicePayments && !checkNoVoicePayment(sttSeg.text).allowed) {
       await this.terminateForPaymentGuard("callee_attempted_voice_payment");
       return { completed: false, state: this.currentState };
     }
@@ -282,8 +290,8 @@ export class CallSession {
       turnIndex: this.turnCounter,
     });
 
-    // Block payments/card numbers in agent speech before TTS ever synthesizes a syllable
-    if (!checkNoVoicePayment(reply.replyText).allowed) {
+    // Block payments/card numbers in agent speech when blockVoicePayments is enabled
+    if (vs.blockVoicePayments && !checkNoVoicePayment(reply.replyText).allowed) {
       await this.terminateForPaymentGuard("agent_attempted_voice_payment");
       return { completed: false, state: this.currentState };
     }
@@ -400,17 +408,21 @@ export class CallSession {
   }
 
   private async checkDurationOrBudgetExceeded(): Promise<boolean> {
+    const vs = this.deps.policyGate.effectiveVoiceSettings;
     const maxDuration =
-      this.plan.maxDurationMs ?? this.deps.policyGate.defaultMaxDurationMs;
+      this.plan.maxDurationMs ?? vs.maxDurationMs ?? this.deps.policyGate.defaultMaxDurationMs;
     const maxBudget =
-      this.plan.maxBudgetUsd ?? this.deps.policyGate.defaultMaxBudgetUsd;
+      this.plan.maxBudgetUsd ?? vs.maxBudgetUsd ?? this.deps.policyGate.defaultMaxBudgetUsd;
     const elapsedMs =
       this.connectedAtMs !== undefined
         ? this.deps.clock.nowMs() - this.connectedAtMs
         : 0;
 
-    if (elapsedMs > maxDuration || this.accruedCostUsd > maxBudget) {
-      const breach = elapsedMs > maxDuration ? "max_duration_exceeded" : "max_budget_exceeded";
+    const durationBreach = vs.enforceMaxDuration && elapsedMs > maxDuration;
+    const budgetBreach = vs.enforcePerCallBudget && this.accruedCostUsd > maxBudget;
+
+    if (durationBreach || budgetBreach) {
+      const breach = durationBreach ? "max_duration_exceeded" : "max_budget_exceeded";
       this.cleanupListeners();
       this.recordingActive = false;
       await this.deps.telephony.hangup(this.plan.callId, breach);

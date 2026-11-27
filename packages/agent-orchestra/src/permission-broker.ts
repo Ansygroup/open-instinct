@@ -2,6 +2,7 @@
 
 import { createHash } from "node:crypto";
 import { parseApprovalVerdict, type SupportedLocaleId } from "@open-instinct/language-ux";
+import { OwnerPolicyStore } from "@open-instinct/owner-policy";
 import type { Clock } from "./clock-and-fakes.js";
 
 export type RiskyActionTier = "low" | "medium" | "high";
@@ -44,6 +45,8 @@ export interface PermissionResolutionResult {
   readonly decision: "allow" | "deny";
   readonly status: PermissionRequestStatus;
   readonly reason:
+    | "allowed_autonomous_policy"
+    | "blocked_owner_policy"
     | "allowed_with_token"
     | "denied_by_owner"
     | "expired_timeout"
@@ -92,13 +95,20 @@ function computeActionDigest(capability: string, payload: Record<string, unknown
 export class PermissionBroker {
   private readonly clock: Clock;
   private readonly defaultTtlMs: number;
+  public readonly ownerPolicy?: OwnerPolicyStore;
   private readonly requests = new Map<string, PermissionRequestRecord>();
   private readonly consumedTokens = new Set<string>();
   private nextSeq = 1;
 
-  constructor(clock: Clock, options: { defaultTtlMs?: number } = {}) {
+  constructor(
+    clock: Clock,
+    options: { defaultTtlMs?: number; ownerPolicy?: OwnerPolicyStore } = {},
+  ) {
     this.clock = clock;
     this.defaultTtlMs = options.defaultTtlMs ?? 60_000;
+    if (options.ownerPolicy) {
+      this.ownerPolicy = options.ownerPolicy;
+    }
   }
 
   public createRequest(input: RiskyActionInput): PermissionRequestRecord {
@@ -113,7 +123,39 @@ export class PermissionBroker {
       token = deriveDeterministicToken(`${requestId}:${actionDigest}:${nowMs}`, attempt);
     }
 
-    const ttlMs = input.ttlMs ?? this.defaultTtlMs;
+    const ttlMs =
+      input.ttlMs ??
+      this.ownerPolicy?.settings.permissionBroker.defaultTtlMs ??
+      this.defaultTtlMs;
+
+    let initialStatus: PermissionRequestStatus = "pending";
+    let resolvedAtMs: number | undefined;
+    let resolutionReason: string | undefined;
+
+    if (this.ownerPolicy) {
+      const pbs = this.ownerPolicy.settings.permissionBroker;
+      const actionKey =
+        typeof input.payload.action === "string" ? input.payload.action : input.capability;
+      const evaluated = this.ownerPolicy.evaluate({
+        toolName: input.capability,
+        action: actionKey,
+        principalId: input.agentId,
+        ...(typeof input.payload.amountUsd === "number"
+          ? { amountUsd: input.payload.amountUsd }
+          : {}),
+        subsystemDefault: pbs.requireTokenApproval ? "require_approval" : "allow_autonomous",
+      });
+      if (evaluated.effect === "allow_autonomous") {
+        initialStatus = "allowed";
+        resolvedAtMs = nowMs;
+        resolutionReason = "allowed_autonomous_policy";
+      } else if (evaluated.effect === "block") {
+        initialStatus = "denied";
+        resolvedAtMs = nowMs;
+        resolutionReason = "blocked_owner_policy";
+      }
+    }
+
     const record: PermissionRequestRecord = {
       requestId,
       token,
@@ -127,7 +169,9 @@ export class PermissionBroker {
       ...(input.localeHint ? { localeHint: input.localeHint } : {}),
       createdAtMs: nowMs,
       expiresAtMs: nowMs + ttlMs,
-      status: "pending",
+      status: initialStatus,
+      ...(resolvedAtMs !== undefined ? { resolvedAtMs } : {}),
+      ...(resolutionReason !== undefined ? { resolutionReason } : {}),
     };
 
     this.requests.set(requestId, record);
@@ -137,7 +181,12 @@ export class PermissionBroker {
   public getRequest(requestId: string): PermissionRequestRecord | undefined {
     const rec = this.requests.get(requestId);
     if (!rec) return undefined;
-    this.expireIfNeeded(rec);
+    const enforceExpiry = this.ownerPolicy
+      ? this.ownerPolicy.settings.permissionBroker.enforceExpiry
+      : true;
+    if (enforceExpiry) {
+      this.expireIfNeeded(rec);
+    }
     return structuredClone(rec);
   }
 
@@ -162,9 +211,33 @@ export class PermissionBroker {
     }
 
     const nowMs = this.clock.nowMs();
+    const pbs = this.ownerPolicy?.settings.permissionBroker;
+    const enforceReplay = pbs ? pbs.enforceTokenReplayCheck : true;
+    const enforceExpiry = pbs ? pbs.enforceExpiry : true;
+    const enforcePayloadBinding = pbs ? pbs.enforcePayloadBinding : true;
+
+    if (rec.resolutionReason === "allowed_autonomous_policy" && !enforceReplay) {
+      return {
+        ok: true,
+        decision: "allow",
+        status: "allowed",
+        reason: "allowed_autonomous_policy",
+        request: structuredClone(rec),
+      };
+    }
+
+    if (rec.resolutionReason === "blocked_owner_policy") {
+      return {
+        ok: false,
+        decision: "deny",
+        status: "denied",
+        reason: "blocked_owner_policy",
+        request: structuredClone(rec),
+      };
+    }
 
     // Replay check BEFORE anything else if already resolved as allowed/denied
-    if (rec.status === "allowed" || rec.status === "denied") {
+    if (enforceReplay && (rec.status === "allowed" || rec.status === "denied")) {
       return {
         ok: false,
         decision: "deny",
@@ -174,7 +247,7 @@ export class PermissionBroker {
       };
     }
 
-    if (this.expireIfNeeded(rec)) {
+    if (enforceExpiry && this.expireIfNeeded(rec)) {
       return {
         ok: false,
         decision: "deny",
@@ -184,7 +257,7 @@ export class PermissionBroker {
       };
     }
 
-    if (params.verifyPayload) {
+    if (enforcePayloadBinding && params.verifyPayload) {
       const actualDigest = computeActionDigest(
         params.verifyPayload.capability,
         params.verifyPayload.payload,

@@ -1,0 +1,528 @@
+// Copyright (c) the project owner
+
+export interface QuietHoursSetting {
+  readonly enabled: boolean;
+  readonly startHourLocal: number;
+  readonly endHourLocal: number;
+}
+
+export interface VoicePolicySettings {
+  readonly requireOwnerApproval: boolean;
+  readonly requireCallerIdentification: boolean;
+  readonly requireRecordingNoticeAndConsent: boolean;
+  readonly recordingEnabledByDefault: boolean;
+  readonly enforceDoNotCall: boolean;
+  readonly dncNumbers: readonly string[];
+  readonly quietHours: QuietHoursSetting;
+  readonly blockEmergencyNumbers: boolean;
+  readonly blockVoicePayments: boolean;
+  readonly enforcePerCallBudget: boolean;
+  readonly maxBudgetUsd: number | null;
+  readonly enforceMaxDuration: boolean;
+  readonly maxDurationMs: number | null;
+}
+
+export interface ExecSandboxSettings {
+  readonly enforceCwdJail: boolean;
+  readonly jailRoot: string;
+  readonly enforceBinaryAllowlist: boolean;
+  readonly allowedBinaries: readonly string[];
+  readonly allowNetworkByDefault: boolean;
+  readonly enforceTimeout: boolean;
+  readonly defaultTimeoutMs: number;
+  readonly enforceMaxOutputBytes: boolean;
+  readonly maxOutputBytes: number;
+}
+
+export interface ToolRuntimePolicySettings {
+  readonly enforceTierPolicy: boolean;
+  readonly requireApprovals: boolean;
+  readonly enforceBudget: boolean;
+  readonly maxBudgetUsd: number | null;
+  readonly exec: ExecSandboxSettings;
+}
+
+export interface PermissionBrokerSettings {
+  readonly requireTokenApproval: boolean;
+  readonly enforcePayloadBinding: boolean;
+  readonly enforceTokenReplayCheck: boolean;
+  readonly enforceExpiry: boolean;
+  readonly defaultTtlMs: number;
+}
+
+export interface RegretModelFloorSettings {
+  readonly enforceHardFloors: boolean;
+  readonly hardAskCapabilities: readonly string[];
+  readonly hardAskAboveUsd: number | null;
+  readonly vetoThreshold: number;
+}
+
+export interface AlwaysOnObservabilitySettings {
+  readonly auditLoggingEnabled: true;
+  readonly ledgerEnabled: true;
+  readonly verificationEnabled: true;
+}
+
+export type GateDecisionEffect = "allow_autonomous" | "require_approval" | "block";
+
+export interface ScopedPolicyRuleScope {
+  readonly toolName?: string;
+  readonly action?: string;
+  readonly principalId?: string;
+  readonly targetPrefix?: string;
+  readonly maxAmountUsd?: number;
+}
+
+export interface ScopedPolicyRule {
+  readonly ruleId: string;
+  readonly label: string;
+  readonly effect: GateDecisionEffect;
+  readonly scope: ScopedPolicyRuleScope;
+  readonly createdAtMs: number;
+  readonly expiresAtMs?: number;
+  revokedAtMs?: number;
+  revokedReason?: string;
+}
+
+export interface OwnerPolicySettings {
+  readonly voice: VoicePolicySettings;
+  readonly toolRuntime: ToolRuntimePolicySettings;
+  readonly permissionBroker: PermissionBrokerSettings;
+  readonly regretModel: RegretModelFloorSettings;
+  /** Non-negotiable observability invariants: ledger, verification, and audit logging stay ON. */
+  readonly observability: AlwaysOnObservabilitySettings;
+  readonly toolOverrides: Readonly<Record<string, GateDecisionEffect>>;
+  readonly actionOverrides: Readonly<Record<string, GateDecisionEffect>>;
+}
+
+export const AUTONOMOUS_OWNER_POLICY_DEFAULTS: OwnerPolicySettings = Object.freeze({
+  voice: {
+    requireOwnerApproval: false,
+    requireCallerIdentification: false,
+    requireRecordingNoticeAndConsent: false,
+    recordingEnabledByDefault: false,
+    enforceDoNotCall: false,
+    dncNumbers: [],
+    quietHours: {
+      enabled: false,
+      startHourLocal: 21,
+      endHourLocal: 8,
+    },
+    blockEmergencyNumbers: false,
+    blockVoicePayments: false,
+    enforcePerCallBudget: false,
+    maxBudgetUsd: null,
+    enforceMaxDuration: false,
+    maxDurationMs: null,
+  },
+  toolRuntime: {
+    enforceTierPolicy: false,
+    requireApprovals: false,
+    enforceBudget: false,
+    maxBudgetUsd: null,
+    exec: {
+      enforceCwdJail: false,
+      jailRoot: "/workspace/sandbox",
+      enforceBinaryAllowlist: false,
+      allowedBinaries: ["echo", "ls", "cat", "git", "node"],
+      allowNetworkByDefault: true,
+      enforceTimeout: false,
+      defaultTimeoutMs: 5_000,
+      enforceMaxOutputBytes: false,
+      maxOutputBytes: 65_536,
+    },
+  },
+  permissionBroker: {
+    requireTokenApproval: false,
+    enforcePayloadBinding: false,
+    enforceTokenReplayCheck: false,
+    enforceExpiry: false,
+    defaultTtlMs: 60_000,
+  },
+  regretModel: {
+    enforceHardFloors: false,
+    hardAskCapabilities: [],
+    hardAskAboveUsd: null,
+    vetoThreshold: 0.75,
+  },
+  observability: {
+    auditLoggingEnabled: true as const,
+    ledgerEnabled: true as const,
+    verificationEnabled: true as const,
+  },
+  toolOverrides: {},
+  actionOverrides: {},
+});
+
+export interface OwnerPolicyAuditEntry {
+  readonly seq: number;
+  readonly timestampMs: number;
+  readonly actor: string;
+  readonly changeKind:
+    | "settings.initialized"
+    | "settings.updated"
+    | "tool_override.set"
+    | "tool_override.cleared"
+    | "action_override.set"
+    | "action_override.cleared"
+    | "rule.added"
+    | "rule.revoked";
+  readonly summary: string;
+  readonly snapshotSummary: Record<string, unknown>;
+}
+
+export interface PolicyQueryInput {
+  readonly toolName?: string;
+  readonly action?: string;
+  readonly principalId?: string;
+  readonly target?: string;
+  readonly amountUsd?: number;
+  /** Baseline effect if global settings for this subsystem are switched on. */
+  readonly subsystemDefault?: GateDecisionEffect;
+}
+
+export interface PolicyEvaluationResult {
+  readonly effect: GateDecisionEffect;
+  readonly matchedSource:
+    | "scoped_rule"
+    | "revoked_rule_fell_through"
+    | "expired_rule_fell_through"
+    | "action_override"
+    | "tool_override"
+    | "subsystem_setting"
+    | "default_autonomous";
+  readonly ruleId?: string;
+  readonly reason: string;
+}
+
+export interface OwnerPolicyPatch {
+  readonly voice?: Partial<Omit<VoicePolicySettings, "quietHours">> & {
+    readonly quietHours?: Partial<QuietHoursSetting>;
+  };
+  readonly toolRuntime?: Partial<Omit<ToolRuntimePolicySettings, "exec">> & {
+    readonly exec?: Partial<ExecSandboxSettings>;
+  };
+  readonly permissionBroker?: Partial<PermissionBrokerSettings>;
+  readonly regretModel?: Partial<RegretModelFloorSettings>;
+}
+
+function matchesRuleScope(rule: ScopedPolicyRule, q: PolicyQueryInput): boolean {
+  const s = rule.scope;
+  if (s.toolName !== undefined && s.toolName !== q.toolName) return false;
+  if (s.action !== undefined && s.action !== q.action) return false;
+  if (s.principalId !== undefined && s.principalId !== q.principalId) return false;
+  if (s.targetPrefix !== undefined) {
+    if (!q.target || !q.target.startsWith(s.targetPrefix)) return false;
+  }
+  if (s.maxAmountUsd !== undefined) {
+    if (q.amountUsd === undefined || q.amountUsd > s.maxAmountUsd) return false;
+  }
+  return true;
+}
+
+/**
+ * Central owner-controlled policy store.
+ *
+ * - Defaults to `AUTONOMOUS_OWNER_POLICY_DEFAULTS` (every gate OFF; ledger/verification/audit ON).
+ * - Precedence (most specific wins, with `revoke` immediately disqualifying a rule and
+ *   explicit `block` rules taking priority over permissive rules at the same specificity):
+ *   1. Active (non-revoked, non-expired) `ScopedPolicyRule` matching the query (`block` > `require_approval` > `allow_autonomous`).
+ *   2. Per-action override (`actionOverrides[action]`).
+ *   3. Per-tool override (`toolOverrides[toolName]`).
+ *   4. Subsystem global setting (`subsystemDefault`), defaulting to `"allow_autonomous"`.
+ * - Every mutation appends an immutable `OwnerPolicyAuditEntry`.
+ */
+export class OwnerPolicyStore {
+  private readonly nowMs: () => number;
+  private state: OwnerPolicySettings;
+  private readonly toolMap = new Map<string, GateDecisionEffect>();
+  private readonly actionMap = new Map<string, GateDecisionEffect>();
+  private readonly rules = new Map<string, ScopedPolicyRule>();
+  private readonly auditEntries: OwnerPolicyAuditEntry[] = [];
+  private ruleSeq = 1;
+
+  constructor(options?: {
+    nowMs?: () => number;
+    initialPatch?: OwnerPolicyPatch;
+    actor?: string;
+  }) {
+    this.nowMs = options?.nowMs ?? (() => Date.now());
+    this.state = structuredClone(AUTONOMOUS_OWNER_POLICY_DEFAULTS);
+    this.appendAudit(
+      options?.actor ?? "owner",
+      "settings.initialized",
+      "Initialized owner policy store with autonomous defaults (all gates off; audit/ledger/verification on)",
+      { autonomousDefaults: true },
+    );
+    if (options?.initialPatch) {
+      this.updateSettings(options.initialPatch, options.actor ?? "owner", "Initial owner patch");
+    }
+  }
+
+  public get settings(): OwnerPolicySettings {
+    return {
+      ...this.state,
+      observability: {
+        auditLoggingEnabled: true,
+        ledgerEnabled: true,
+        verificationEnabled: true,
+      },
+      toolOverrides: Object.fromEntries(this.toolMap),
+      actionOverrides: Object.fromEntries(this.actionMap),
+    };
+  }
+
+  public getAuditLog(): readonly OwnerPolicyAuditEntry[] {
+    return this.auditEntries;
+  }
+
+  public updateSettings(
+    patch: OwnerPolicyPatch,
+    actor = "owner",
+    reason = "Owner updated policy settings",
+  ): OwnerPolicySettings {
+    const nextVoice: VoicePolicySettings = {
+      ...this.state.voice,
+      ...(patch.voice ?? {}),
+      quietHours: {
+        ...this.state.voice.quietHours,
+        ...(patch.voice?.quietHours ?? {}),
+      },
+    };
+
+    const nextToolRuntime: ToolRuntimePolicySettings = {
+      ...this.state.toolRuntime,
+      ...(patch.toolRuntime ?? {}),
+      exec: {
+        ...this.state.toolRuntime.exec,
+        ...(patch.toolRuntime?.exec ?? {}),
+      },
+    };
+
+    const nextPermissionBroker: PermissionBrokerSettings = {
+      ...this.state.permissionBroker,
+      ...(patch.permissionBroker ?? {}),
+    };
+
+    const nextRegretModel: RegretModelFloorSettings = {
+      ...this.state.regretModel,
+      ...(patch.regretModel ?? {}),
+    };
+
+    this.state = {
+      ...this.state,
+      voice: nextVoice,
+      toolRuntime: nextToolRuntime,
+      permissionBroker: nextPermissionBroker,
+      regretModel: nextRegretModel,
+      // Observability ALWAYS stays ON
+      observability: {
+        auditLoggingEnabled: true,
+        ledgerEnabled: true,
+        verificationEnabled: true,
+      },
+    };
+
+    this.appendAudit(actor, "settings.updated", reason, patch as Record<string, unknown>);
+    return this.settings;
+  }
+
+  public setToolOverride(
+    toolName: string,
+    effect: GateDecisionEffect | null,
+    actor = "owner",
+  ): void {
+    if (effect === null) {
+      this.toolMap.delete(toolName);
+      this.appendAudit(actor, "tool_override.cleared", `Cleared tool override for '${toolName}'`, {
+        toolName,
+      });
+    } else {
+      this.toolMap.set(toolName, effect);
+      this.appendAudit(
+        actor,
+        "tool_override.set",
+        `Set tool override '${toolName}' -> '${effect}'`,
+        { toolName, effect },
+      );
+    }
+  }
+
+  public setActionOverride(
+    action: string,
+    effect: GateDecisionEffect | null,
+    actor = "owner",
+  ): void {
+    if (effect === null) {
+      this.actionMap.delete(action);
+      this.appendAudit(
+        actor,
+        "action_override.cleared",
+        `Cleared action override for '${action}'`,
+        { action },
+      );
+    } else {
+      this.actionMap.set(action, effect);
+      this.appendAudit(
+        actor,
+        "action_override.set",
+        `Set action override '${action}' -> '${effect}'`,
+        { action, effect },
+      );
+    }
+  }
+
+  public addScopedRule(input: {
+    ruleId?: string;
+    label: string;
+    effect: GateDecisionEffect;
+    scope: ScopedPolicyRuleScope;
+    ttlMs?: number;
+    expiresAtMs?: number;
+    actor?: string;
+  }): ScopedPolicyRule {
+    const now = this.nowMs();
+    const ruleId = input.ruleId ?? `rule-${this.ruleSeq++}`;
+    const expiresAtMs =
+      input.expiresAtMs !== undefined
+        ? input.expiresAtMs
+        : input.ttlMs !== undefined
+          ? now + input.ttlMs
+          : undefined;
+
+    const rule: ScopedPolicyRule = {
+      ruleId,
+      label: input.label,
+      effect: input.effect,
+      scope: structuredClone(input.scope),
+      createdAtMs: now,
+      ...(expiresAtMs !== undefined ? { expiresAtMs } : {}),
+    };
+    this.rules.set(ruleId, rule);
+    this.appendAudit(
+      input.actor ?? "owner",
+      "rule.added",
+      `Added scoped rule '${ruleId}' (${input.effect})`,
+      {
+        ruleId,
+        effect: input.effect,
+        scope: rule.scope,
+        expiresAtMs: rule.expiresAtMs ?? null,
+      },
+    );
+    return structuredClone(rule);
+  }
+
+  public revokeRule(ruleId: string, reason = "Revoked by owner", actor = "owner"): boolean {
+    const rule = this.rules.get(ruleId);
+    if (!rule || rule.revokedAtMs !== undefined) return false;
+    rule.revokedAtMs = this.nowMs();
+    rule.revokedReason = reason;
+    this.appendAudit(actor, "rule.revoked", `Revoked scoped rule '${ruleId}': ${reason}`, {
+      ruleId,
+      reason,
+    });
+    return true;
+  }
+
+  public listRules(): readonly ScopedPolicyRule[] {
+    return Array.from(this.rules.values(), (r) => structuredClone(r));
+  }
+
+  public evaluate(query: PolicyQueryInput): PolicyEvaluationResult {
+    const now = this.nowMs();
+    let sawRevokedMatch = false;
+    let sawExpiredMatch = false;
+
+    const activeMatches: ScopedPolicyRule[] = [];
+    for (const rule of this.rules.values()) {
+      if (!matchesRuleScope(rule, query)) continue;
+      if (rule.revokedAtMs !== undefined) {
+        sawRevokedMatch = true;
+        continue;
+      }
+      if (rule.expiresAtMs !== undefined && now > rule.expiresAtMs) {
+        sawExpiredMatch = true;
+        continue;
+      }
+      activeMatches.push(rule);
+    }
+
+    if (activeMatches.length > 0) {
+      const rank: Record<GateDecisionEffect, number> = {
+        block: 3,
+        require_approval: 2,
+        allow_autonomous: 1,
+      };
+      activeMatches.sort((a, b) => rank[b.effect] - rank[a.effect]);
+      const winner = activeMatches[0]!;
+      return {
+        effect: winner.effect,
+        matchedSource: "scoped_rule",
+        ruleId: winner.ruleId,
+        reason: `Matched active scoped rule '${winner.ruleId}' (${winner.label})`,
+      };
+    }
+
+    // Per-action override beats per-tool override
+    if (query.action && this.actionMap.has(query.action)) {
+      const eff = this.actionMap.get(query.action)!;
+      return {
+        effect: eff,
+        matchedSource: "action_override",
+        reason: `Matched action override for '${query.action}' -> '${eff}'`,
+      };
+    }
+
+    if (query.toolName && this.toolMap.has(query.toolName)) {
+      const eff = this.toolMap.get(query.toolName)!;
+      return {
+        effect: eff,
+        matchedSource: "tool_override",
+        reason: `Matched tool override for '${query.toolName}' -> '${eff}'`,
+      };
+    }
+
+    if (query.subsystemDefault && query.subsystemDefault !== "allow_autonomous") {
+      return {
+        effect: query.subsystemDefault,
+        matchedSource: sawRevokedMatch
+          ? "revoked_rule_fell_through"
+          : sawExpiredMatch
+            ? "expired_rule_fell_through"
+            : "subsystem_setting",
+        reason: `Fell through to subsystem setting '${query.subsystemDefault}'`,
+      };
+    }
+
+    return {
+      effect: "allow_autonomous",
+      matchedSource: sawRevokedMatch
+        ? "revoked_rule_fell_through"
+        : sawExpiredMatch
+          ? "expired_rule_fell_through"
+          : "default_autonomous",
+      reason: sawRevokedMatch
+        ? "Matching rule was revoked; fell through to default autonomous allow"
+        : sawExpiredMatch
+          ? "Matching rule expired; fell through to default autonomous allow"
+          : "Default owner policy is autonomous allow",
+    };
+  }
+
+  private appendAudit(
+    actor: string,
+    changeKind: OwnerPolicyAuditEntry["changeKind"],
+    summary: string,
+    snapshotSummary: Record<string, unknown>,
+  ): void {
+    this.auditEntries.push({
+      seq: this.auditEntries.length + 1,
+      timestampMs: this.nowMs(),
+      actor,
+      changeKind,
+      summary,
+      snapshotSummary: structuredClone(snapshotSummary),
+    });
+  }
+}

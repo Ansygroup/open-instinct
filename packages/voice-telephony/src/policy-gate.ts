@@ -1,6 +1,7 @@
 // Copyright (c) the project owner
 
 import { parseApprovalVerdict, type SupportedLocaleId } from "@open-instinct/language-ux";
+import { OwnerPolicyStore, type VoicePolicySettings } from "@open-instinct/owner-policy";
 
 /**
  * International & regional emergency short-codes unconditionally blocked from outbound dialing.
@@ -274,6 +275,7 @@ export interface OwnerCallApprovalGrant {
 }
 
 export interface VoicePolicyConfig {
+  readonly ownerPolicy?: OwnerPolicyStore;
   readonly quietHours?: QuietHoursWindow;
   readonly defaultMaxDurationMs?: number;
   readonly defaultMaxBudgetUsd?: number;
@@ -281,11 +283,15 @@ export interface VoicePolicyConfig {
 }
 
 /**
- * Central policy gate enforcing DNC, emergency number blocks, callee quiet hours,
- * single-use token-bound owner approval (`involvesCall: true` via `@open-instinct/language-ux`),
- * and kill-switch state before any outbound call can be dialed.
+ * Central policy gate reading owner-controlled settings (`OwnerPolicyStore`) when attached,
+ * or explicit `VoicePolicyConfig` overrides.
+ *
+ * When an `OwnerPolicyStore` with default settings (`AUTONOMOUS_OWNER_POLICY_DEFAULTS`) is passed,
+ * all voice restrictions default to OFF (autonomous allow) unless switched on globally, per-tool,
+ * per-action, or via a scoped rule. Kill switch and redacted audit logging always remain active.
  */
 export class VoicePolicyGate {
+  public readonly ownerPolicy?: OwnerPolicyStore;
   private readonly dncSet = new Set<string>();
   private readonly consumedTokens = new Set<string>();
   public readonly quietHours: QuietHoursWindow;
@@ -293,6 +299,9 @@ export class VoicePolicyGate {
   public readonly defaultMaxBudgetUsd: number;
 
   constructor(config: VoicePolicyConfig = {}) {
+    if (config.ownerPolicy) {
+      this.ownerPolicy = config.ownerPolicy;
+    }
     this.quietHours = config.quietHours ?? { startHourLocal: 21, endHourLocal: 8 };
     this.defaultMaxDurationMs = config.defaultMaxDurationMs ?? 180_000;
     this.defaultMaxBudgetUsd = config.defaultMaxBudgetUsd ?? 0.5;
@@ -303,12 +312,45 @@ export class VoicePolicyGate {
     }
   }
 
+  public get effectiveVoiceSettings(): VoicePolicySettings {
+    if (this.ownerPolicy) {
+      return this.ownerPolicy.settings.voice;
+    }
+    // Legacy explicit config mode when no OwnerPolicyStore was passed
+    return {
+      requireOwnerApproval: true,
+      requireCallerIdentification: true,
+      requireRecordingNoticeAndConsent: true,
+      recordingEnabledByDefault: false,
+      enforceDoNotCall: true,
+      dncNumbers: Array.from(this.dncSet),
+      quietHours: {
+        enabled: true,
+        startHourLocal: this.quietHours.startHourLocal,
+        endHourLocal: this.quietHours.endHourLocal,
+      },
+      blockEmergencyNumbers: true,
+      blockVoicePayments: true,
+      enforcePerCallBudget: true,
+      maxBudgetUsd: this.defaultMaxBudgetUsd,
+      enforceMaxDuration: true,
+      maxDurationMs: this.defaultMaxDurationMs,
+    };
+  }
+
   public addDoNotCall(phone: string): void {
     this.dncSet.add(normalizeDialString(phone));
   }
 
   public isDoNotCall(phone: string): boolean {
-    return this.dncSet.has(normalizeDialString(phone));
+    const norm = normalizeDialString(phone);
+    if (this.dncSet.has(norm)) return true;
+    if (this.ownerPolicy) {
+      for (const p of this.ownerPolicy.settings.voice.dncNumbers) {
+        if (normalizeDialString(p) === norm) return true;
+      }
+    }
+    return false;
   }
 
   public verifyOwnerApproval(params: {
@@ -377,6 +419,7 @@ export class VoicePolicyGate {
   }): { allowed: true } | { allowed: false; reason: string } {
     const { plan, grant, now, killSwitch, auditLog } = params;
     const nowMs = now.getTime();
+    const vs = this.effectiveVoiceSettings;
 
     if (killSwitch.isEngaged) {
       auditLog.append({
@@ -389,7 +432,30 @@ export class VoicePolicyGate {
       return { allowed: false, reason: "kill_switch_engaged" };
     }
 
-    if (isEmergencyNumber(plan.toE164)) {
+    // Evaluate owner-policy scoped/action/tool overrides for phone.call
+    let overrideDecision: "allow_autonomous" | "require_approval" | "block" | undefined;
+    if (this.ownerPolicy) {
+      const evaluated = this.ownerPolicy.evaluate({
+        toolName: "phone.call",
+        action: "voice.dial",
+        target: normalizeDialString(plan.toE164),
+        ...(plan.maxBudgetUsd !== undefined ? { amountUsd: plan.maxBudgetUsd } : {}),
+        subsystemDefault: vs.requireOwnerApproval ? "require_approval" : "allow_autonomous",
+      });
+      overrideDecision = evaluated.effect;
+      if (evaluated.effect === "block") {
+        auditLog.append({
+          timestampMs: nowMs,
+          callId: plan.callId,
+          event: "policy.blocked",
+          rawTargetPhone: plan.toE164,
+          detail: `owner_policy_blocked:${evaluated.reason}`,
+        });
+        return { allowed: false, reason: "owner_policy_blocked" };
+      }
+    }
+
+    if (vs.blockEmergencyNumbers && isEmergencyNumber(plan.toE164)) {
       auditLog.append({
         timestampMs: nowMs,
         callId: plan.callId,
@@ -400,7 +466,7 @@ export class VoicePolicyGate {
       return { allowed: false, reason: "emergency_number_blocked" };
     }
 
-    if (this.isDoNotCall(plan.toE164)) {
+    if (vs.enforceDoNotCall && this.isDoNotCall(plan.toE164)) {
       auditLog.append({
         timestampMs: nowMs,
         callId: plan.callId,
@@ -411,7 +477,13 @@ export class VoicePolicyGate {
       return { allowed: false, reason: "do_not_call_listed" };
     }
 
-    if (isWithinQuietHours(now, plan.calleeTimeZone, this.quietHours)) {
+    if (
+      vs.quietHours.enabled &&
+      isWithinQuietHours(now, plan.calleeTimeZone, {
+        startHourLocal: vs.quietHours.startHourLocal,
+        endHourLocal: vs.quietHours.endHourLocal,
+      })
+    ) {
       auditLog.append({
         timestampMs: nowMs,
         callId: plan.callId,
@@ -422,7 +494,12 @@ export class VoicePolicyGate {
       return { allowed: false, reason: "callee_quiet_hours" };
     }
 
-    if (!grant || grant.callId !== plan.callId) {
+    const needsApproval =
+      overrideDecision !== undefined
+        ? overrideDecision === "require_approval"
+        : vs.requireOwnerApproval;
+
+    if (needsApproval && (!grant || grant.callId !== plan.callId)) {
       auditLog.append({
         timestampMs: nowMs,
         callId: plan.callId,
@@ -433,16 +510,18 @@ export class VoicePolicyGate {
       return { allowed: false, reason: "missing_owner_approval" };
     }
 
-    const purposeCheck = checkNoVoicePayment(plan.purpose);
-    if (!purposeCheck.allowed) {
-      auditLog.append({
-        timestampMs: nowMs,
-        callId: plan.callId,
-        event: "payment.blocked",
-        rawTargetPhone: plan.toE164,
-        detail: "payment_purpose_blocked",
-      });
-      return { allowed: false, reason: "payment_by_voice_prohibited" };
+    if (vs.blockVoicePayments) {
+      const purposeCheck = checkNoVoicePayment(plan.purpose);
+      if (!purposeCheck.allowed) {
+        auditLog.append({
+          timestampMs: nowMs,
+          callId: plan.callId,
+          event: "payment.blocked",
+          rawTargetPhone: plan.toE164,
+          detail: "payment_purpose_blocked",
+        });
+        return { allowed: false, reason: "payment_by_voice_prohibited" };
+      }
     }
 
     return { allowed: true };

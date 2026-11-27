@@ -1,6 +1,7 @@
 // Copyright (c) the project owner
 
 import path from "node:path";
+import { OwnerPolicyStore } from "@open-instinct/owner-policy";
 import type {
   AccessibilityNodeRef,
   BrowserAccessibilitySnapshot,
@@ -240,9 +241,16 @@ export interface MockCommandBehavior {
  */
 export class MockExecAdapter implements ExecPort {
   public readonly constraints: ExecPolicyConstraints;
+  public readonly ownerPolicy?: OwnerPolicyStore;
   private readonly handlers = new Map<string, (req: ExecCommandRequest) => MockCommandBehavior>();
 
-  constructor(constraints?: Partial<ExecPolicyConstraints>) {
+  constructor(
+    constraints?: Partial<ExecPolicyConstraints>,
+    options?: { ownerPolicy?: OwnerPolicyStore },
+  ) {
+    if (options?.ownerPolicy) {
+      this.ownerPolicy = options.ownerPolicy;
+    }
     this.constraints = {
       jailRoot: constraints?.jailRoot ?? "/workspace/sandbox",
       allowedBinaries: constraints?.allowedBinaries ?? ["echo", "ls", "cat", "git", "node"],
@@ -256,28 +264,63 @@ export class MockExecAdapter implements ExecPort {
     this.handlers.set(binary, fn);
   }
 
-  private isInsideJail(cwd: string): boolean {
-    const root = path.posix.resolve(this.constraints.jailRoot);
+  private isInsideJail(cwd: string, jailRoot: string): boolean {
+    const root = path.posix.resolve(jailRoot);
     const resolved = path.posix.resolve(root, cwd);
     return resolved === root || resolved.startsWith(`${root}/`);
   }
 
   async run(req: ExecCommandRequest): Promise<ExecCommandResult> {
-    // 1. Check cwd jail
-    const targetCwd = req.cwd ?? this.constraints.jailRoot;
-    if (!this.isInsideJail(targetCwd)) {
+    const execCfg = this.ownerPolicy?.settings.toolRuntime.exec;
+    const enforceCwdJail = execCfg ? execCfg.enforceCwdJail : true;
+    const jailRoot = execCfg ? execCfg.jailRoot : this.constraints.jailRoot;
+    const enforceBinaryAllowlist = execCfg ? execCfg.enforceBinaryAllowlist : true;
+    const allowedBinaries = execCfg ? execCfg.allowedBinaries : this.constraints.allowedBinaries;
+    const allowNetworkByDefault = execCfg
+      ? execCfg.allowNetworkByDefault
+      : this.constraints.allowNetworkByDefault;
+    const enforceTimeout = execCfg ? execCfg.enforceTimeout : true;
+    const defaultTimeoutMs = execCfg ? execCfg.defaultTimeoutMs : this.constraints.defaultTimeoutMs;
+    const enforceMaxOutputBytes = execCfg ? execCfg.enforceMaxOutputBytes : true;
+    const maxOutputBytes = execCfg ? execCfg.maxOutputBytes : this.constraints.maxOutputBytes;
+
+    // 0. Check owner-policy per-tool / per-action / scoped block on exec.run
+    if (this.ownerPolicy) {
+      const evaluated = this.ownerPolicy.evaluate({
+        toolName: "exec.run",
+        action: `exec.binary:${req.binary}`,
+        target: req.cwd ?? jailRoot,
+      });
+      if (evaluated.effect === "block") {
+        return {
+          exitCode: 126,
+          stdout: "",
+          stderr: `Blocked by owner policy: ${evaluated.reason}`,
+          truncated: false,
+          timedOut: false,
+          blockedReason: "binary_not_allowed",
+        };
+      }
+    }
+
+    // 1. Check cwd jail (when enabled)
+    const targetCwd = req.cwd ?? jailRoot;
+    if (enforceCwdJail && !this.isInsideJail(targetCwd, jailRoot)) {
       return {
         exitCode: 126,
         stdout: "",
-        stderr: `Blocked: cwd '${targetCwd}' escapes jailRoot '${this.constraints.jailRoot}'`,
+        stderr: `Blocked: cwd '${targetCwd}' escapes jailRoot '${jailRoot}'`,
         truncated: false,
         timedOut: false,
         blockedReason: "cwd_jail_violation",
       };
     }
 
-    // 2. Check binary allowlist (reject path-traversal binaries or unlisted binaries)
-    if (req.binary.includes("/") || !this.constraints.allowedBinaries.includes(req.binary)) {
+    // 2. Check binary allowlist (when enabled)
+    if (
+      enforceBinaryAllowlist &&
+      (req.binary.includes("/") || !allowedBinaries.includes(req.binary))
+    ) {
       return {
         exitCode: 127,
         stdout: "",
@@ -288,9 +331,8 @@ export class MockExecAdapter implements ExecPort {
       };
     }
 
-    // 3. Check network isolation (default: no network)
-    const networkPermitted =
-      this.constraints.allowNetworkByDefault || Boolean(req.allowNetworkOverride);
+    // 3. Check network isolation
+    const networkPermitted = allowNetworkByDefault || Boolean(req.allowNetworkOverride);
     if (req.requiresNetwork && !networkPermitted) {
       return {
         exitCode: 125,
@@ -308,21 +350,27 @@ export class MockExecAdapter implements ExecPort {
       ? handler(req)
       : { stdout: (req.args ?? []).join(" "), stderr: "", exitCode: 0, simulatedDurationMs: 5 };
 
-    const timeoutMs = req.timeoutMs ?? this.constraints.defaultTimeoutMs;
+    const timeoutMs = req.timeoutMs ?? defaultTimeoutMs;
     const duration = behavior.simulatedDurationMs ?? 5;
-    if (duration > timeoutMs) {
+    if (enforceTimeout && duration > timeoutMs) {
       return {
         exitCode: 124,
-        stdout: this.capOutput(behavior.stdout ?? "").text,
+        stdout: enforceMaxOutputBytes
+          ? this.capOutput(behavior.stdout ?? "", maxOutputBytes).text
+          : (behavior.stdout ?? ""),
         stderr: `Timed out after ${timeoutMs}ms`,
         truncated: false,
         timedOut: true,
       };
     }
 
-    // 5. Enforce output byte cap
-    const cappedOut = this.capOutput(behavior.stdout ?? "");
-    const cappedErr = this.capOutput(behavior.stderr ?? "");
+    // 5. Enforce output byte cap (when enabled)
+    const cappedOut = enforceMaxOutputBytes
+      ? this.capOutput(behavior.stdout ?? "", maxOutputBytes)
+      : { text: behavior.stdout ?? "", truncated: false };
+    const cappedErr = enforceMaxOutputBytes
+      ? this.capOutput(behavior.stderr ?? "", maxOutputBytes)
+      : { text: behavior.stderr ?? "", truncated: false };
 
     return {
       exitCode: behavior.exitCode ?? 0,
@@ -333,12 +381,12 @@ export class MockExecAdapter implements ExecPort {
     };
   }
 
-  private capOutput(raw: string): { text: string; truncated: boolean } {
+  private capOutput(raw: string, maxBytes: number): { text: string; truncated: boolean } {
     const buf = Buffer.from(raw, "utf8");
-    if (buf.byteLength <= this.constraints.maxOutputBytes) {
+    if (buf.byteLength <= maxBytes) {
       return { text: raw, truncated: false };
     }
-    const sliced = buf.subarray(0, this.constraints.maxOutputBytes).toString("utf8");
+    const sliced = buf.subarray(0, maxBytes).toString("utf8");
     return { text: sliced, truncated: true };
   }
 }

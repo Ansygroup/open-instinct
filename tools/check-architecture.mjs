@@ -23,6 +23,10 @@ export const LAYER_GROUPS = Object.freeze({
     "perf",
     "eval-harness",
     "voice-telephony",
+    "owner-policy",
+    "outcome-ledger",
+    "regret-model",
+    "skill-lab",
   ],
   kernel: ["core"],
   channels: ["inkbox", "whatsapp", "atomicmail"],
@@ -38,7 +42,7 @@ export const LAYER_GROUPS = Object.freeze({
     "context",
     "keenable",
   ],
-  shells: ["server", "gateway", "cli"],
+  shells: ["server", "gateway", "cli", "api-mcp", "web-console"],
 });
 
 const ALL_NON_LEAF_FOR_LANGUAGE = [

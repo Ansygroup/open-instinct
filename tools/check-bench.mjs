@@ -25,6 +25,7 @@ import {
 } from "../packages/perf/dist/index.js";
 import { detectLanguage, parseApprovalVerdict } from "../packages/language-ux/dist/index.js";
 import { OrchestraEventLog, replayEventLog } from "../packages/agent-orchestra/dist/index.js";
+import { OwnerPolicyStore } from "../packages/owner-policy/dist/index.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_BUDGET_PATH = path.join(REPO_ROOT, "bench", "budgets.json");
@@ -137,6 +138,30 @@ export async function runCoreBenchSuite() {
   bench.add("orchestra.replayEventLog.200_events", () => {
     return replayEventLog(frozenEvents);
   });
+
+  // 7. owner-policy hot-path evaluate() with 20 scoped rules + overrides
+  const policyStore = new OwnerPolicyStore({ nowMs: () => 50_000 });
+  for (let i = 0; i < 20; i++) {
+    policyStore.addScopedRule({
+      label: `Rule ${i}`,
+      effect: i % 2 === 0 ? "require_approval" : "allow_autonomous",
+      scope: { toolName: `tool.${i}`, targetPrefix: `+${10 + i}` },
+      ttlMs: 100_000,
+    });
+  }
+  let pIdx = 0;
+  bench.add(
+    "ownerPolicy.evaluate.20_rules",
+    () => {
+      pIdx = (pIdx + 1) % 25;
+      return policyStore.evaluate({
+        toolName: `tool.${pIdx}`,
+        action: "invoke",
+        target: `+${10 + pIdx}5551234`,
+      });
+    },
+    { iterations: 200, warmupIterations: 50 },
+  );
 
   return bench.run();
 }

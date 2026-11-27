@@ -24,6 +24,10 @@
     "orchestra.replayEventLog.200_events": {
       "maxMeanMs": 1.5,
       "maxP95Ms": 4.0
+    },
+    "ownerPolicy.evaluate.20_rules": {
+      "maxMeanMs": 0.05,
+      "maxP95Ms": 0.15
     }
   }
 }

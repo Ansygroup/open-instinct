@@ -1,5 +1,6 @@
 // Copyright (c) the project owner
 
+import { OwnerPolicyStore } from "@open-instinct/owner-policy";
 import {
   TRUST_TIER_ORDER,
   type ApprovalGatePort,
@@ -120,6 +121,7 @@ export class InMemoryApprovalGate implements ApprovalGatePort {
 }
 
 export interface ToolRuntimeOptions {
+  ownerPolicy?: OwnerPolicyStore;
   policyGate?: PolicyGatePort;
   approvalGate?: ApprovalGatePort;
   maxBudgetUsd?: number;
@@ -128,11 +130,13 @@ export interface ToolRuntimeOptions {
 
 /**
  * Policy-gated, budget-capped, fully audited tool execution runtime.
- * Every `invoke()` call—whether executed, denied, pending approval, or failed—appends an
- * immutable `ToolAuditEntry`.
+ * When `ownerPolicy` (`OwnerPolicyStore`) is attached, its autonomous defaults (`all gates off`)
+ * and per-tool / per-action / scoped-rule overrides govern execution. Every `invoke()` call
+ * still appends an immutable `ToolAuditEntry`.
  */
 export class ToolRuntime {
   private readonly tools = new Map<string, ToolSpec<any, any>>();
+  public readonly ownerPolicy?: OwnerPolicyStore;
   private readonly policyGate: PolicyGatePort;
   private readonly approvalGate: ApprovalGatePort;
   private readonly maxBudgetUsd?: number;
@@ -142,6 +146,9 @@ export class ToolRuntime {
   private readonly auditLog: ToolAuditEntry[] = [];
 
   constructor(opts: ToolRuntimeOptions = {}) {
+    if (opts.ownerPolicy) {
+      this.ownerPolicy = opts.ownerPolicy;
+    }
     this.policyGate = opts.policyGate ?? new DefaultPolicyGate();
     this.approvalGate = opts.approvalGate ?? new InMemoryApprovalGate();
     this.maxBudgetUsd = opts.maxBudgetUsd;
@@ -196,8 +203,42 @@ export class ToolRuntime {
       return { status: "error", callId, reason: `Unregistered tool '${params.toolName}'` };
     }
 
-    // 1. Policy Gate (Trust Tier & Risk)
-    const policy = this.policyGate.evaluate(spec, params.principal, params.args);
+    // 1. Policy Gate (OwnerPolicyStore when attached, otherwise legacy PolicyGatePort)
+    const actionKey =
+      typeof params.args.action === "string" ? params.args.action : undefined;
+    let policy: PolicyGateDecision;
+
+    if (this.ownerPolicy) {
+      const trs = this.ownerPolicy.settings.toolRuntime;
+      const basePolicy = this.policyGate.evaluate(spec, params.principal, params.args);
+      if (trs.enforceTierPolicy && !basePolicy.allowed) {
+        policy = basePolicy;
+      } else {
+        const subsystemDefault =
+          trs.requireApprovals && basePolicy.requiresApproval
+            ? "require_approval"
+            : "allow_autonomous";
+        const evaluated = this.ownerPolicy.evaluate({
+          toolName: spec.name,
+          ...(actionKey ? { action: actionKey } : {}),
+          principalId: params.principal.id,
+          ...(typeof params.args.amountUsd === "number"
+            ? { amountUsd: params.args.amountUsd }
+            : {}),
+          subsystemDefault,
+        });
+        if (evaluated.effect === "block") {
+          policy = { allowed: false, requiresApproval: false, reason: evaluated.reason };
+        } else if (evaluated.effect === "require_approval") {
+          policy = { allowed: true, requiresApproval: true, reason: evaluated.reason };
+        } else {
+          policy = { allowed: true, requiresApproval: false, reason: evaluated.reason };
+        }
+      }
+    } else {
+      policy = this.policyGate.evaluate(spec, params.principal, params.args);
+    }
+
     if (!policy.allowed) {
       this.recordAudit({
         callId,
@@ -216,11 +257,17 @@ export class ToolRuntime {
     }
 
     // 2. Budget Gate (checked before raising approval or executing)
+    const effectiveMaxBudget = this.ownerPolicy
+      ? this.ownerPolicy.settings.toolRuntime.enforceBudget
+        ? (this.maxBudgetUsd ?? this.ownerPolicy.settings.toolRuntime.maxBudgetUsd ?? undefined)
+        : undefined
+      : this.maxBudgetUsd;
+
     if (
-      this.maxBudgetUsd !== undefined &&
-      Number((this.spentUsd + spec.budgetCostUsd).toFixed(6)) > this.maxBudgetUsd
+      effectiveMaxBudget !== undefined &&
+      Number((this.spentUsd + spec.budgetCostUsd).toFixed(6)) > effectiveMaxBudget
     ) {
-      const reason = `Budget ceiling ($${this.maxBudgetUsd.toFixed(2)}) exceeded: spent $${this.spentUsd.toFixed(2)}, tool requires $${spec.budgetCostUsd.toFixed(2)}`;
+      const reason = `Budget ceiling ($${effectiveMaxBudget.toFixed(2)}) exceeded: spent $${this.spentUsd.toFixed(2)}, tool requires $${spec.budgetCostUsd.toFixed(2)}`;
       this.recordAudit({
         callId,
         timestampMs: startMs,
