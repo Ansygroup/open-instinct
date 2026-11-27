@@ -37,6 +37,7 @@ import { SkillLab } from "../packages/skill-lab/dist/index.js";
 import { startFixtureServer } from "../packages/super-cli/dist/index.js";
 
 import { createCatalog, MockCatalogTransport, OwnerDecisionService, PLACEHOLDER_BEARER, PLACEHOLDER_OWNER_TOKEN } from "../packages/api-mcp/dist/index.js";
+import { ToolCatalog } from "../packages/tool-catalog/dist/index.js";
 import { ApiConsolePort, renderConsole } from "../packages/web-console/dist/index.js";
 
 import { parseChatStream } from "../packages/http-adapters/dist/index.js";
@@ -312,6 +313,13 @@ export async function runCoreBenchSuite(bench = new MicroBench({ iterations: 80,
   const mockCatalog = new MockCatalogTransport(createCatalog(tools));
   const request = { method: "GET", path: "/tools", authorization: `Bearer ${PLACEHOLDER_BEARER}` };
   bench.add("apiMcp.list.20_tools", () => mockCatalog.request(request));
+
+  const metadataCatalog = new ToolCatalog();
+  metadataCatalog.registerMany(Array.from({ length: 100 }, (_, i) => ({ id: `browser.tool-${String(i).padStart(3, "0")}`, version: "1.0.0",
+    title: `Browser read tool ${i}`, description: "Read local browser fixture text", category: "browser", riskLevel: "low", requiredTier: "owner",
+    approvalRequirement: "none", readOnly: true, capabilities: ["browser:read"], tags: ["fixture", "browser"],
+    inputSchema: { type: "object", properties: { ref: { type: "string" } }, required: ["ref"], additionalProperties: false } })));
+  bench.add("toolCatalog.search.100_tools", () => metadataCatalog.search("browser read", { category: "browser", readOnly: true, capability: "browser:read", limit: 20 }));
 
   const agents = Array.from({ length: 20 }, (_, i) => ({ id: `worker-${i}`, state: "waiting", parentId: "lead" }));
   const view = { chat: [], agents, timeline: [], memory: [], approvals: [], permissions: [] };

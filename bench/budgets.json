@@ -49,6 +49,10 @@
       "maxMeanMs": 0.15,
       "maxP95Ms": 0.4
     },
+    "toolCatalog.search.100_tools": {
+      "maxMeanMs": 0.4,
+      "maxP95Ms": 1.0
+    },
     "webConsole.render.20_agents": {
       "maxMeanMs": 0.15,
       "maxP95Ms": 0.4
