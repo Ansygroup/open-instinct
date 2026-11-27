@@ -45,8 +45,10 @@ export class OrchestraEventLog {
       payload: input.payload ? structuredClone(input.payload) : {},
     };
     this.eventsList.push(event);
-    for (const fn of this.listeners) fn(event);
-    return event;
+    for (const fn of [...this.listeners]) {
+      try { fn(structuredClone(event)); } catch { /* Observers are best-effort and cannot abort a committed append. */ }
+    }
+    return structuredClone(event);
   }
 
   subscribe(listener: (ev: OrchestraEvent) => void): () => void {
@@ -58,7 +60,7 @@ export class OrchestraEventLog {
   }
 
   events(): readonly OrchestraEvent[] {
-    return this.eventsList;
+    return structuredClone(this.eventsList);
   }
 
   lastSeq(): number {
@@ -83,11 +85,11 @@ export function replayEventLog(
     runId,
     status: "idle",
     handoffChain: [],
-    scratchpad: {},
-    branches: {},
+    scratchpad: Object.create(null) as OrchestraProjectedState["scratchpad"],
+    branches: Object.create(null) as OrchestraProjectedState["branches"],
     joinedOutputs: [],
     totalUsage: { tokens: 0, toolCalls: 0, wallTimeMs: 0, costUsd: 0 },
-    spans: {},
+    spans: Object.create(null) as OrchestraProjectedState["spans"],
     lastSeq: 0,
   };
 
@@ -121,7 +123,7 @@ export function replayEventLog(
             ...(ev.agentId ? { agentId: ev.agentId } : {}),
             startMs: ev.timestampMs,
             status: "running",
-            ...(ev.payload.attributes ? { attributes: ev.payload.attributes as Record<string, unknown> } : {}),
+            ...(ev.payload.attributes ? { attributes: structuredClone(ev.payload.attributes as Record<string, unknown>) } : {}),
           };
           state.spans[spanId] = span;
         }
