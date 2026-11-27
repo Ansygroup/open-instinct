@@ -13,6 +13,8 @@ import { HighResSystemClock, type PerfClock } from "./parallel.js";
 export class BackpressureStream<T> implements AsyncIterable<T> {
   public readonly highWaterMark: number;
   private readonly buffer: T[] = [];
+  private readonly maxPendingConsumers: number;
+  private readonly maxBlockedProducers: number;
   private readonly pendingConsumers: Array<{
     resolve: (res: IteratorResult<T>) => void;
     reject: (err: unknown) => void;
@@ -25,17 +27,24 @@ export class BackpressureStream<T> implements AsyncIterable<T> {
   private abortError: unknown = undefined;
   private pauseCount = 0;
 
-  constructor(opts: { highWaterMark?: number } = {}) {
+  constructor(opts: { highWaterMark?: number; maxPendingConsumers?: number; maxBlockedProducers?: number } = {}) {
     const hwm = opts.highWaterMark ?? 16;
-    if (!Number.isInteger(hwm) || hwm < 1) {
-      throw new RangeError(`highWaterMark must be an integer >= 1, got ${hwm}`);
-    }
+    const consumers = opts.maxPendingConsumers ?? 1_024;
+    const producers = opts.maxBlockedProducers ?? 1_024;
+    if (!Number.isInteger(hwm) || hwm < 1) throw new RangeError(`highWaterMark must be an integer >= 1, got ${hwm}`);
+    if (!Number.isSafeInteger(consumers) || consumers < 0 || consumers > 65_536) throw new RangeError("maxPendingConsumers must be an integer from 0 to 65536");
+    if (!Number.isSafeInteger(producers) || producers < 0 || producers > 65_536) throw new RangeError("maxBlockedProducers must be an integer from 0 to 65536");
     this.highWaterMark = hwm;
+    this.maxPendingConsumers = consumers;
+    this.maxBlockedProducers = producers;
   }
 
   bufferedCount(): number {
     return this.buffer.length;
   }
+
+  pendingConsumerCount(): number { return this.pendingConsumers.length; }
+  blockedProducerCount(): number { return this.blockedProducers.length; }
 
   backpressurePauses(): number {
     return this.pauseCount;
@@ -60,12 +69,17 @@ export class BackpressureStream<T> implements AsyncIterable<T> {
       return;
     }
 
+    if (this.buffer.length >= this.highWaterMark && this.blockedProducers.length >= this.maxBlockedProducers) {
+      throw new RangeError("BackpressureStream blocked-producer limit reached");
+    }
     this.buffer.push(item);
-    if (this.buffer.length < this.highWaterMark) {
-      return;
+    if (this.buffer.length < this.highWaterMark) return;
+    if (this.blockedProducers.length >= this.maxBlockedProducers) {
+      this.buffer.pop();
+      throw new RangeError("BackpressureStream blocked-producer limit reached");
     }
 
-    // Buffer reached highWaterMark: apply backpressure to producer until consumer drains below highWaterMark
+    // The item remains inside the capped buffer while this producer waits for a drain.
     this.pauseCount += 1;
     return new Promise<void>((resolve, reject) => {
       this.blockedProducers.push({ resolve, reject });
@@ -114,6 +128,9 @@ export class BackpressureStream<T> implements AsyncIterable<T> {
       return Promise.resolve({ value: undefined as unknown as T, done: true });
     }
 
+    if (this.pendingConsumers.length >= this.maxPendingConsumers) {
+      return Promise.reject(new RangeError("BackpressureStream pending-consumer limit reached"));
+    }
     return new Promise<IteratorResult<T>>((resolve, reject) => {
       this.pendingConsumers.push({ resolve, reject });
     });

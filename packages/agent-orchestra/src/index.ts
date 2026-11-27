@@ -38,6 +38,7 @@ export {
 
 export {
   OrchestraEventLog,
+  DEFAULT_EVENT_LOG_MAX_EVENTS,
   replayEventLog,
   SlotTypes,
   TypedScratchpad,

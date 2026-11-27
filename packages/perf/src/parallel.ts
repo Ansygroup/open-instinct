@@ -169,6 +169,7 @@ export class ConcurrencyLimiter {
   public readonly concurrency: number;
   private active = 0;
   private peakActiveCount = 0;
+  private readonly maxQueue: number;
   private readonly queue: Array<{
     grant: () => void;
     reject: (err: unknown) => void;
@@ -176,11 +177,12 @@ export class ConcurrencyLimiter {
     onAbort?: () => void;
   }> = [];
 
-  constructor(concurrency: number) {
-    if (!Number.isInteger(concurrency) || concurrency < 1) {
-      throw new RangeError(`concurrency must be an integer >= 1, got ${concurrency}`);
-    }
+  constructor(concurrency: number, options: { maxQueue?: number } = {}) {
+    if (!Number.isInteger(concurrency) || concurrency < 1) throw new RangeError(`concurrency must be an integer >= 1, got ${concurrency}`);
+    const maxQueue = options.maxQueue ?? 1_024;
+    if (!Number.isSafeInteger(maxQueue) || maxQueue < 0 || maxQueue > 65_536) throw new RangeError("maxQueue must be an integer from 0 to 65536");
     this.concurrency = concurrency;
+    this.maxQueue = maxQueue;
   }
 
   activeCount(): number {
@@ -214,6 +216,7 @@ export class ConcurrencyLimiter {
       return Promise.resolve();
     }
 
+    if (this.queue.length >= this.maxQueue) return Promise.reject(new RangeError("ConcurrencyLimiter waiter limit reached"));
     return new Promise<void>((resolve, reject) => {
       const waiter: {
         grant: () => void;

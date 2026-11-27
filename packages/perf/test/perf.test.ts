@@ -349,3 +349,30 @@ it("does not accept a tool result after a parent cancellation ignored by the too
   ], { signal: abort.signal });
   expect(batch.results[0]).toMatchObject({ status: "cancelled" });
 });
+
+it("caps stream producer/consumer waiters and concurrency-limiter queue memory", async () => {
+  const consumersStream = new BackpressureStream<number>({ highWaterMark: 1, maxPendingConsumers: 8 });
+  const consumers = Array.from({ length: 40 }, () => consumersStream.next());
+  expect(consumersStream.pendingConsumerCount()).toBe(8);
+  consumersStream.abort(new Error("fixture cleanup"));
+  await Promise.allSettled(consumers);
+
+  const producerStream = new BackpressureStream<number>({ highWaterMark: 2, maxBlockedProducers: 8 });
+  const producers = Array.from({ length: 40 }, (_, i) => producerStream.push(i));
+  expect(producerStream.blockedProducerCount()).toBe(8);
+  expect(producerStream.bufferedCount()).toBeLessThanOrEqual(10);
+  producerStream.abort(new Error("fixture cleanup"));
+  await Promise.allSettled(producers);
+
+  const limiter = new ConcurrencyLimiter(1, { maxQueue: 8 });
+  let release!: () => void;
+  const active = limiter.run(() => new Promise<void>(resolve => { release = resolve; }));
+  await Promise.resolve();
+  const queued = Array.from({ length: 40 }, () => limiter.run(async () => undefined));
+  expect(limiter.pendingCount()).toBe(8);
+  release();
+  await active;
+  const outcomes = await Promise.allSettled(queued);
+  expect(outcomes.filter(result => result.status === "rejected")).toHaveLength(32);
+  expect(limiter.pendingCount()).toBe(0);
+});

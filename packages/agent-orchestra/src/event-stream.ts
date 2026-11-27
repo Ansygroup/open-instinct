@@ -13,16 +13,26 @@ import type {
  * Append-only event stream for a single orchestration run (or hydrated from an existing log).
  * Every event receives a strictly monotonic 1-based sequence number (`seq`).
  */
+export const DEFAULT_EVENT_LOG_MAX_EVENTS = 4_096;
+const HARD_MAX_EVENT_LOG_EVENTS = 65_536;
+
 export class OrchestraEventLog {
   public readonly runId: string;
   private readonly eventsList: OrchestraEvent[] = [];
   private readonly listeners: Array<(ev: OrchestraEvent) => void> = [];
+  private readonly maxEvents: number;
+  private lastSequence = 0;
+  private head = 0;
 
-  constructor(runId: string, initialEvents: readonly OrchestraEvent[] = []) {
+  constructor(runId: string, initialEvents: readonly OrchestraEvent[] = [], options: { maxEvents?: number } = {}) {
     this.runId = runId;
-    for (const ev of initialEvents) {
-      this.eventsList.push(structuredClone(ev));
+    this.maxEvents = options.maxEvents ?? DEFAULT_EVENT_LOG_MAX_EVENTS;
+    if (!Number.isSafeInteger(this.maxEvents) || this.maxEvents < 1 || this.maxEvents > HARD_MAX_EVENT_LOG_EVENTS) {
+      throw new RangeError(`maxEvents must be an integer from 1 to ${HARD_MAX_EVENT_LOG_EVENTS}`);
     }
+    const retained = initialEvents.slice(-this.maxEvents);
+    for (const ev of retained) this.eventsList.push(structuredClone(ev));
+    this.lastSequence = initialEvents.at(-1)?.seq ?? 0;
   }
 
   append(input: {
@@ -33,7 +43,7 @@ export class OrchestraEventLog {
     spanId?: string;
     payload?: Record<string, unknown>;
   }): OrchestraEvent {
-    const seq = this.eventsList.length + 1;
+    const seq = ++this.lastSequence;
     const event: OrchestraEvent = {
       seq,
       runId: this.runId,
@@ -44,7 +54,11 @@ export class OrchestraEventLog {
       ...(input.spanId ? { spanId: input.spanId } : {}),
       payload: input.payload ? structuredClone(input.payload) : {},
     };
-    this.eventsList.push(event);
+    if (this.eventsList.length < this.maxEvents) this.eventsList.push(event);
+    else {
+      this.eventsList[this.head] = event;
+      this.head = (this.head + 1) % this.maxEvents;
+    }
     for (const fn of [...this.listeners]) {
       try { fn(structuredClone(event)); } catch { /* Observers are best-effort and cannot abort a committed append. */ }
     }
@@ -60,15 +74,20 @@ export class OrchestraEventLog {
   }
 
   events(): readonly OrchestraEvent[] {
-    return structuredClone(this.eventsList);
+    return structuredClone(this.retainedEvents());
   }
 
   lastSeq(): number {
-    return this.eventsList.length;
+    return this.lastSequence;
   }
 
   project(): OrchestraProjectedState {
-    return replayEventLog(this.eventsList, this.runId);
+    return replayEventLog(this.retainedEvents(), this.runId);
+  }
+
+  private retainedEvents(): OrchestraEvent[] {
+    if (this.head === 0) return this.eventsList;
+    return Array.from({ length: this.eventsList.length }, (_, i) => this.eventsList[(this.head + i) % this.maxEvents]!);
   }
 }
 
@@ -91,6 +110,7 @@ export function replayEventLog(
     totalUsage: { tokens: 0, toolCalls: 0, wallTimeMs: 0, costUsd: 0 },
     spans: Object.create(null) as OrchestraProjectedState["spans"],
     lastSeq: 0,
+    eventsTruncated: events.length > 0 && events[0]!.seq !== 1,
   };
 
   for (const ev of events) {

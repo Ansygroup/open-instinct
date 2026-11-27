@@ -27,3 +27,14 @@ it("treats record keys as data, not inherited properties", () => {
   expect(Object.hasOwn(state.scratchpad, "__proto__")).toBe(true);
   expect(state.scratchpad.__proto__).toEqual({ fixture: true });
 });
+
+it("retains a bounded recent event window while keeping global sequence numbers", () => {
+  const log = new OrchestraEventLog("retention-fixture", [], { maxEvents: 64 });
+  for (let i = 0; i < 10_000; i++) log.append({ timestampMs: i, kind: "tool.called", payload: { fixture: i } });
+  const events = log.events();
+  expect(events).toHaveLength(64);
+  expect(events[0]?.seq).toBe(9_937);
+  expect(events.at(-1)?.seq).toBe(10_000);
+  expect(log.lastSeq()).toBe(10_000);
+  expect(log.project()).toMatchObject({ lastSeq: 10_000, eventsTruncated: true });
+});

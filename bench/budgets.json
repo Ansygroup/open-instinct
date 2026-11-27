@@ -120,6 +120,18 @@
     "perf.fanOut.8_items.8_workers": {
       "maxMeanMs": 2,
       "maxP95Ms": 5
+    },
+    "orchestra.eventLog.append.1024_bounded": {
+      "maxMeanMs": 10,
+      "maxP95Ms": 25
+    },
+    "perf.backpressureStream.waiterCap.128": {
+      "maxMeanMs": 5,
+      "maxP95Ms": 12
+    },
+    "perf.concurrencyLimiter.waiterCap.128": {
+      "maxMeanMs": 3,
+      "maxP95Ms": 8
     }
   }
 }

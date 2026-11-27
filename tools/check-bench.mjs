@@ -18,6 +18,7 @@ import { fileURLToPath } from "node:url";
 
 import {
   BackpressureStream,
+  ConcurrencyLimiter,
   evaluateBenchBudgets,
   FakePerfClock,
   fanOutWithPartialResults,
@@ -164,6 +165,38 @@ export async function runCoreBenchSuite(bench = new MicroBench({ iterations: 80,
   bench.add("orchestra.replayEventLog.200_events", () => {
     return replayEventLog(frozenEvents);
   });
+
+  bench.add("orchestra.eventLog.append.1024_bounded", () => {
+    const bounded = new OrchestraEventLog("bench-window", [], { maxEvents: 256 });
+    for (let i = 0; i < 1_024; i++) bounded.append({ timestampMs: i, kind: "tool.called", payload: { fixture: i } });
+    if (bounded.events().length !== 256 || bounded.lastSeq() !== 1_024 || !bounded.project().eventsTruncated) throw new Error("bounded event-window invariant failed");
+  }, { iterations: 30, warmupIterations: 8 });
+
+  bench.add("perf.backpressureStream.waiterCap.128", async () => {
+    const consumerStream = new BackpressureStream({ highWaterMark: 1, maxPendingConsumers: 64, maxBlockedProducers: 64 });
+    const consumers = Array.from({ length: 128 }, () => consumerStream.next());
+    if (consumerStream.pendingConsumerCount() !== 64) throw new Error("pending-consumer cap not enforced");
+    consumerStream.abort(new Error("benchmark cleanup"));
+    await Promise.allSettled(consumers);
+    const producerStream = new BackpressureStream({ highWaterMark: 1, maxPendingConsumers: 64, maxBlockedProducers: 64 });
+    const producers = Array.from({ length: 128 }, (_, i) => producerStream.push(i));
+    if (producerStream.blockedProducerCount() !== 64 || producerStream.bufferedCount() > 64) throw new Error("blocked-producer cap not enforced");
+    producerStream.abort(new Error("benchmark cleanup"));
+    await Promise.allSettled(producers);
+  }, { iterations: 30, warmupIterations: 8 });
+
+  bench.add("perf.concurrencyLimiter.waiterCap.128", async () => {
+    const limiter = new ConcurrencyLimiter(1, { maxQueue: 64 });
+    let release;
+    const active = limiter.run(() => new Promise(resolve => { release = resolve; }));
+    await Promise.resolve();
+    const queued = Array.from({ length: 128 }, () => limiter.run(async () => undefined));
+    if (limiter.pendingCount() !== 64) throw new Error("bounded concurrency waiters exceeded their cap");
+    release();
+    await active;
+    const results = await Promise.allSettled(queued);
+    if (results.filter(row => row.status === "rejected").length !== 64 || limiter.pendingCount() !== 0) throw new Error("concurrency waiter cleanup failed");
+  }, { iterations: 30, warmupIterations: 8 });
 
   // 7. owner-policy hot-path evaluate() with 20 scoped rules + overrides
   const policyStore = new OwnerPolicyStore({ nowMs: () => 50_000 });

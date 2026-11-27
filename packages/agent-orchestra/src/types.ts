@@ -176,6 +176,8 @@ export interface OrchestraProjectedState {
   totalUsage: UsageAccounting;
   spans: Record<string, TraceSpanRecord>;
   lastSeq: number;
+  /** True when replay is based on a bounded recent window rather than the full run log. */
+  eventsTruncated?: boolean;
 }
 
 export interface OrchestraCheckpoint {
