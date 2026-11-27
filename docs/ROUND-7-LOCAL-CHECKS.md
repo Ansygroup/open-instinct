@@ -7,3 +7,9 @@ The sandbox still has Node 20.20.2, below the required Node 22.19.0. The local c
 No headless browser or Playwright package/browser cache was available in the sandbox. Nothing was installed from the network and there are no browser screenshots. The package-scoped DOM shim test exercises mounting, events, updates, and teardown without a browser; separate tests exercise the packaged fixture server over loopback.
 
 For a real browser smoke check, build the packages on supported Node and run `node tools/check-console-browser.mjs` with a preinstalled Playwright and Chromium. If needed, set `OI_PLAYWRIGHT_MODULE` to a local Playwright module file URL, or `OI_CHROMIUM_EXECUTABLE` to a local Chromium binary. The script uses a fresh temporary journal and an ephemeral loopback server, blocks non-loopback page requests, and saves fixture-only screenshots under `docs/screens/`. It does not provision a browser.
+
+## Journal recovery drill
+
+With `outcome-ledger` built, run `node tools/recovery-drill.mjs`. It corrupts a temporary fixture copy, verifies that replay refuses it, restores from a separate verified copy, replays the pending wake, and appends a new record. It never opens an owner journal.
+
+For a real journal, stop all writers, preserve the damaged directory unchanged, and restore from a trusted backup into a separate directory. Run `replay --full` on the copy with `OI_SUPER_STATE_DIR` pointed there before making it active. An uncommitted `.pending-*` file is not a committed record. Remove `.journal-writer` or the launcher's `.writer-lock` only after confirming that no writer can still be alive. The sequence-bound v3 format detects moved and duplicated segments; older compatible formats do not have the same protection. For old prefix data, fast snapshot replay is not a substitute for full verification. Local disk behavior in this fixture does not prove power-loss behavior on the owner's filesystem.

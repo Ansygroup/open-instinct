@@ -1,6 +1,6 @@
 // Copyright (c) the project owner
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, fsyncSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { WakeEffectRecord } from "./wake-effects.js";
 import type { OutcomeTaskRecord } from "./ledger.js";
@@ -8,6 +8,7 @@ import type { OwnerPolicyAuditEntry } from "@open-instinct/owner-policy";
 
 export type OutcomeAudit = OwnerPolicyAuditEntry | { kind: string; atMs: number; actor: string; details: Record<string, unknown> };
 export type JournalRow = { kind: "task"; task: OutcomeTaskRecord } | { kind: "audit"; entry: OutcomeAudit } | { kind: "effect"; effect: WakeEffectRecord };
+export interface JournalFileWrites { readonly writeFileSync: typeof writeFileSync; readonly fsyncSync: typeof fsyncSync }
 export interface OutcomeJournal { replay(): Iterable<JournalRow>; append(rows: readonly JournalRow[]): void }
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
 const segment = /^\d{12}\.jsonl$/;
@@ -18,17 +19,30 @@ export class JsonlOutcomeJournal implements OutcomeJournal {
   #seq: number;
   #poisoned = false;
   readonly #blobs: string;
-  constructor(readonly directory: string) {
+  readonly #writes: JournalFileWrites;
+  readonly #lock: string;
+  constructor(readonly directory: string, options: { fs?: Partial<JournalFileWrites> } = {}) {
+    this.#writes = { writeFileSync, fsyncSync, ...options.fs };
+    this.#lock = join(directory, ".journal-writer");
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.#blobs = join(directory, "blobs");
     mkdirSync(this.#blobs, { mode: 0o700, recursive: true });
-    this.#seq = this.#files().length;
+    this.#seq = this.#validatedFiles().length;
   }
   #files() { return readdirSync(this.directory).filter(name => segment.test(name)).sort(); }
   #name(seq: number) { return `${String(seq).padStart(12, "0")}.jsonl`; }
-  *replay(options: { full?: boolean } = {}): Iterable<JournalRow> {
+  #validatedFiles() {
     const files = this.#files();
     for (const [i, name] of files.entries()) if (name !== this.#name(i + 1)) throw new Error("Journal sequence gap");
+    return files;
+  }
+  #locked<T>(operation: () => T): T {
+    try { mkdirSync(this.#lock, { mode: 0o700 }); }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("Journal writer lock is held"); throw error; }
+    try { return operation(); } finally { rmdirSync(this.#lock); }
+  }
+  *replay(options: { full?: boolean } = {}): Iterable<JournalRow> {
+    const files = this.#validatedFiles();
     let after = 0;
     if (!options.full) {
       const checkpoint = readdirSync(this.directory).filter(name => /^snapshot-\d{12}\.json$/.test(name)).sort().at(-1);
@@ -40,17 +54,20 @@ export class JsonlOutcomeJournal implements OutcomeJournal {
         for (const row of snapshot.rows) yield this.#validate(row);
       }
     }
-    for (const name of files.slice(after)) {
-      const text = readFileSync(join(this.directory, name), "utf8");
+    for (let i = after; i < files.length; i++) {
+      const text = readFileSync(join(this.directory, files[i]!), "utf8");
       if (!text.endsWith("\n")) throw new Error("Incomplete committed journal segment");
-      const [first, ...tail] = text.slice(0, -1).split("\n");
-      const envelope = JSON.parse(first!);
-      if (envelope?.format === "oi-segment-v2") {
-        if (typeof envelope.digest !== "string" || hash(tail.join("\n")) !== envelope.digest) throw new Error("Journal segment digest mismatch");
-        for (const line of tail) yield this.#validate(JSON.parse(line));
+      const lineEnd = text.indexOf("\n");
+      const envelope = JSON.parse(text.slice(0, lineEnd));
+      const body = text.slice(lineEnd + 1, -1);
+      if (envelope?.format === "oi-segment-v2" || envelope?.format === "oi-segment-v3") {
+        const v3 = envelope.format === "oi-segment-v3";
+        if (v3 && envelope.sequence !== i + 1) throw new Error("Journal segment out of order or duplicated");
+        if (typeof envelope.digest !== "string" || hash(v3 ? `${i + 1}\n${body}` : body) !== envelope.digest) throw new Error("Journal segment digest mismatch");
+        for (const line of body.split("\n")) yield this.#validate(JSON.parse(line));
       } else {
         yield this.#validate(envelope);
-        for (const line of tail) yield this.#validate(JSON.parse(line));
+        if (body) for (const line of body.split("\n")) yield this.#validate(JSON.parse(line));
       }
     }
   }
@@ -69,7 +86,8 @@ export class JsonlOutcomeJournal implements OutcomeJournal {
     return envelope.payload;
   }
   /** Single-writer checkpoint; tasks and effects are compacted, audit order is retained. Old segments are not deleted. */
-  writeSnapshot(): number {
+  writeSnapshot(): number { return this.#locked(() => this.#writeSnapshot()); }
+  #writeSnapshot(): number {
     if (this.#poisoned || this.#seq !== this.#files().length) throw new Error("Reopen journal before snapshot");
     if (!this.#seq) return 0;
     const name = `snapshot-${String(this.#seq).padStart(12, "0")}.json`;
@@ -89,28 +107,34 @@ export class JsonlOutcomeJournal implements OutcomeJournal {
   append(rows: readonly JournalRow[]): void {
     if (!rows.length) return;
     if (this.#poisoned) throw new Error("Reopen journal after an uncertain write");
-    const body = rows.map(row => JSON.stringify(row)).join("\n");
-    const header = JSON.stringify({ format: "oi-segment-v2", digest: hash(body) });
-    try { this.#publish(this.directory, this.#name(this.#seq + 1), `${header}\n${body}\n`); }
-    catch (error) { this.#poisoned = true; throw error; }
-    this.#seq++;
+    this.#locked(() => {
+      const sequence = this.#seq + 1;
+      const name = this.#name(sequence);
+      if (existsSync(join(this.directory, name))) throw new Error("Stale journal writer; reopen before appending");
+      const body = rows.map(row => JSON.stringify(row)).join("\n");
+      const header = JSON.stringify({ format: "oi-segment-v3", sequence, digest: hash(`${sequence}\n${body}`) });
+      try { this.#publish(this.directory, name, `${header}\n${body}\n`); }
+      catch (error) { this.#poisoned = true; throw error; }
+      this.#seq = sequence;
+    });
   }
   #publish(dir: string, name: string, text: string): void {
     const tmp = join(dir, `.pending-${randomUUID()}`);
     const fd = openSync(tmp, "wx", 0o600);
     try {
-      try { writeFileSync(fd, text, "utf8"); fsyncSync(fd); } finally { closeSync(fd); }
+      try { this.#writes.writeFileSync(fd, text, "utf8"); this.#writes.fsyncSync(fd); } finally { closeSync(fd); }
       linkSync(tmp, join(dir, name)); // never clobber an existing committed segment
       const directory = openSync(dir, "r");
-      try { fsyncSync(directory); } finally { closeSync(directory); }
+      try { this.#writes.fsyncSync(directory); } finally { closeSync(directory); }
     } finally { unlinkSync(tmp); }
   }
   /** Backing storage for eval-harness ContentHashArtifactStore; its ref and data formats are unchanged. */
   persistBlob(blob: { ref: string; data: string }): void {
     if (blob.ref !== `sha256:${hash(blob.data)}`) throw new Error("Blob digest mismatch");
     const name = blob.ref.slice(7);
-    if (this.readBlob(blob.ref) !== undefined) return;
-    this.#publish(this.#blobs, name, blob.data);
+    this.#locked(() => {
+      if (this.readBlob(blob.ref) === undefined) this.#publish(this.#blobs, name, blob.data);
+    });
   }
   readBlob(ref: string): string | undefined {
     if (!/^sha256:[0-9a-f]{64}$/.test(ref)) throw new Error("Invalid blob reference");
