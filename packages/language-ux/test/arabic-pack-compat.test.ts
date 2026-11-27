@@ -6,7 +6,7 @@ import {
   EGYPTIAN_STYLE_PRESETS,
   isolateBidi,
   LRI,
-  parseApprovalVerdict,
+  parseArabicCompatApprovalVerdict as parseApprovalVerdict,
   parseArabicDateTime,
   PDI,
   renderStyleGuidePrompt,
@@ -15,7 +15,7 @@ import {
 } from "../src/index.js";
 
 // ---------------------------------------------------------------------------
-// 1(a) Dialect Detection: 44 labeled sentences (Egyptian, Gulf, Levantine, MSA, Arabizi, Mixed, English)
+// Relocated Round 2 @open-instinct/arabic-ux suite (all 82 assertions preserved)
 // ---------------------------------------------------------------------------
 
 const LABELED_SENTENCES: ReadonlyArray<{ text: string; expected: DetectedDialect; note: string }> = [
@@ -58,7 +58,7 @@ const LABELED_SENTENCES: ReadonlyArray<{ text: string; expected: DetectedDialect
   { text: "kifak halla2 baddi shee mnee7 kteer", expected: "levantine", note: "Levantine Arabizi" },
   { text: "بدك نروح عالسوق بكرا؟", expected: "levantine", note: "بدك + بكرا" },
 
-  // MSA / الفصحى (6)
+  // MSA (6)
   { text: "أريد جدولة اجتماع غداً صباحاً من فضلك", expected: "msa", note: "أريد + غداً + صباحاً + من فضلك" },
   { text: "يرجى إرسال التقرير المالي الآن حيث انتهت المراجعة", expected: "msa", note: "يرجى + التقرير + الآن + حيث" },
   { text: "هل يمكنك تذكيري بالموعد القادم وكذلك إرسال الملخص؟", expected: "msa", note: "هل يمكنك + القادم + وكذلك" },
@@ -79,7 +79,7 @@ const LABELED_SENTENCES: ReadonlyArray<{ text: string; expected: DetectedDialect
   { text: "Check my calendar for Friday morning.", expected: "english", note: "pure English calendar" },
 ];
 
-describe("1(a) detectDialect across 45 labeled sentences", () => {
+describe("Arabic pack compatibility: detectDialect across 45 labeled sentences", () => {
   it.each(LABELED_SENTENCES)("classifies [$expected] ($note): $text", ({ text, expected }) => {
     const res = detectDialect(text);
     expect(res.dialect).toBe(expected);
@@ -99,12 +99,7 @@ describe("1(a) detectDialect across 45 labeled sentences", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 1(b) parseArabicDateTime: Cairo, Riyadh, Arabic-Indic digits, weekend, ambiguity
-// ---------------------------------------------------------------------------
-
-describe("1(b) parseArabicDateTime", () => {
-  // Reference: Tuesday 2026-11-03 14:00:00 in Africa/Cairo (UTC+2 -> 12:00:00Z)
+describe("Arabic pack compatibility: parseArabicDateTime", () => {
   const CAIRO_TUE_AFTERNOON = new Date("2026-11-03T12:00:00.000Z");
 
   it("parses 'بكرة الساعة ٧ بالليل' unambiguously in Africa/Cairo with Arabic-Indic digits", () => {
@@ -112,7 +107,6 @@ describe("1(b) parseArabicDateTime", () => {
     expect(res.matched).toBe(true);
     expect(res.ambiguous).toBe(false);
     expect(res.resolved?.localIso).toBe("2026-11-04T19:00:00");
-    // Cairo in November is UTC+2 -> 19:00 local = 17:00 UTC
     expect(res.resolved?.isoUtc).toBe("2026-11-04T17:00:00.000Z");
   });
 
@@ -121,7 +115,6 @@ describe("1(b) parseArabicDateTime", () => {
     expect(res.matched).toBe(true);
     expect(res.ambiguous).toBe(false);
     expect(res.resolved?.localIso).toBe("2026-11-05T10:30:00");
-    // Riyadh is UTC+3 -> 10:30 local = 07:30 UTC
     expect(res.resolved?.isoUtc).toBe("2026-11-05T07:30:00.000Z");
   });
 
@@ -149,7 +142,6 @@ describe("1(b) parseArabicDateTime", () => {
     expect(res.ambiguous).toBe(true);
     expect(res.resolved).toBeUndefined();
     expect(res.candidates).toHaveLength(2);
-    // From Tue Nov 3 -> Fri Nov 6 and Sat Nov 7
     expect(res.candidates[0]!.localIso).toBe("2026-11-06T20:00:00");
     expect(res.candidates[1]!.localIso).toBe("2026-11-07T20:00:00");
   });
@@ -167,15 +159,14 @@ describe("1(b) parseArabicDateTime", () => {
   });
 
   it("NEVER silently guesses when 'بكرة' is spoken after midnight (01:30 Cairo time)", () => {
-    // 2026-11-04 01:30:00 local in Cairo = 2026-11-03T23:30:00Z
     const afterMidnightUtc = new Date("2026-11-03T23:30:00.000Z");
     const res = parseArabicDateTime("صحيني بكرة الساعة ٩ الصبح", afterMidnightUtc, "Africa/Cairo");
     expect(res.matched).toBe(true);
     expect(res.ambiguous).toBe(true);
     expect(res.resolved).toBeUndefined();
     expect(res.candidates.map((c) => c.localIso)).toEqual([
-      "2026-11-04T09:00:00", // later today after sleep
-      "2026-11-05T09:00:00", // calendar tomorrow
+      "2026-11-04T09:00:00",
+      "2026-11-05T09:00:00",
     ]);
   });
 
@@ -192,11 +183,7 @@ describe("1(b) parseArabicDateTime", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 1(c) isolateBidi: phones, URLs, @handles, emails, codes inside RTL text
-// ---------------------------------------------------------------------------
-
-describe("1(c) isolateBidi", () => {
+describe("Arabic pack compatibility: isolateBidi", () => {
   it("wraps international phone numbers, @handles, URLs, and 4-char codes in LRI..PDI", () => {
     const raw = "كلم @sam-instinct على +20 100 123 4567 أو افتح https://instinct.example/pay، واكتب الكود K7P2.";
     const isolated = isolateBidi(raw);
@@ -219,11 +206,7 @@ describe("1(c) isolateBidi", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 1(d) parseApprovalVerdict: Table-driven strict Arabic & English approval tests
-// ---------------------------------------------------------------------------
-
-describe("1(d) parseApprovalVerdict (table-driven safety suite)", () => {
+describe("Arabic pack compatibility: parseApprovalVerdict (table-driven safety suite)", () => {
   const CASES: ReadonlyArray<{
     label: string;
     text: string;
@@ -235,7 +218,6 @@ describe("1(d) parseApprovalVerdict (table-driven safety suite)", () => {
     expectedApproved?: boolean;
     expectedRemainder?: string;
   }> = [
-    // Valid explicit token approvals & denials (even for money / calls!)
     { label: "Arabic strict approve + token on money", text: "موافق K7P2", token: "K7P2", involvesMoney: true, expectedMatched: true, expectedApproved: true, expectedRemainder: "" },
     { label: "Arabic strict approve + lowercase token + remainder", text: "موافق k7p2 وفكرني أكلم ماما", token: "K7P2", involvesMoney: true, expectedMatched: true, expectedApproved: true, expectedRemainder: "وفكرني أكلم ماما" },
     { label: "Arabic strict deny + token on call", text: "ارفض K7P2", token: "K7P2", involvesCall: true, expectedMatched: true, expectedApproved: false, expectedRemainder: "" },
@@ -244,7 +226,6 @@ describe("1(d) parseApprovalVerdict (table-driven safety suite)", () => {
     { label: "Arabic اعتمد + token on money", text: "اعتمد K7P2 لو سمحت", token: "K7P2", involvesMoney: true, expectedMatched: true, expectedApproved: true, expectedRemainder: "" },
     { label: "Arabic أيوة + token on call", text: "أيوة K7P2", token: "K7P2", involvesCall: true, expectedMatched: true, expectedApproved: true, expectedRemainder: "" },
 
-    // CRITICAL SAFETY INVARIANT: Casual words MUST NEVER approve money or calls, EVEN WITH THE TOKEN!
     { label: "Casual تمام + token BLOCKED on money", text: "تمام K7P2", token: "K7P2", involvesMoney: true, expectedMatched: false },
     { label: "Casual ماشي + token BLOCKED on money", text: "ماشي K7P2", token: "K7P2", involvesMoney: true, expectedMatched: false },
     { label: "Casual اوكي + token BLOCKED on call", text: "اوكي K7P2", token: "K7P2", involvesCall: true, expectedMatched: false },
@@ -252,23 +233,17 @@ describe("1(d) parseApprovalVerdict (table-driven safety suite)", () => {
     { label: "Casual ok + token BLOCKED on money", text: "ok K7P2", token: "K7P2", involvesMoney: true, expectedMatched: false },
     { label: "Casual sure + token BLOCKED on call", text: "sure K7P2", token: "K7P2", involvesCall: true, expectedMatched: false },
 
-    // Casual words WITHOUT token NEVER approve anything (even low-stakes)
     { label: "Bare تمام without token rejected", text: "تمام", token: "K7P2", allowBareStrict: true, expectedMatched: false },
     { label: "Bare ماشي without token rejected", text: "ماشي", token: "K7P2", allowBareStrict: true, expectedMatched: false },
     { label: "Bare طيب without token rejected", text: "طيب", token: "K7P2", allowBareStrict: true, expectedMatched: false },
     { label: "Bare ok without token rejected", text: "ok", token: "K7P2", allowBareStrict: true, expectedMatched: false },
     { label: "Bare sure without token rejected", text: "sure", token: "K7P2", allowBareStrict: true, expectedMatched: false },
 
-    // Casual word WITH token on non-money / non-call low-stakes item IS allowed
     { label: "Casual تمام + token allowed on low-stakes non-money/non-call", text: "تمام K7P2", token: "K7P2", involvesMoney: false, involvesCall: false, expectedMatched: true, expectedApproved: true },
 
-    // Discourse opener before strict denial ("طيب ارفض K7P2") denies cleanly
     { label: "طيب ارفض K7P2 denies cleanly", text: "طيب ارفض K7P2", token: "K7P2", involvesMoney: true, expectedMatched: true, expectedApproved: false },
-
-    // Wrong token is always rejected
     { label: "Mismatched token rejected", text: "موافق Z9M4", token: "K7P2", involvesMoney: false, expectedMatched: false },
 
-    // Bare strict verdict works ONLY when allowBareStrict: true
     { label: "Bare موافق rejected when allowBareStrict=false", text: "موافق", token: "K7P2", allowBareStrict: false, expectedMatched: false },
     { label: "Bare موافق accepted when allowBareStrict=true", text: "موافق يا باشا", token: "K7P2", allowBareStrict: true, expectedMatched: true, expectedApproved: true },
     { label: "Bare لا accepted when allowBareStrict=true", text: "لا شكراً", token: "K7P2", allowBareStrict: true, expectedMatched: true, expectedApproved: false },
@@ -290,11 +265,7 @@ describe("1(d) parseApprovalVerdict (table-driven safety suite)", () => {
   });
 });
 
-// ---------------------------------------------------------------------------
-// 1(e) Egyptian-Friendly Style Presets
-// ---------------------------------------------------------------------------
-
-describe("1(e) Egyptian-friendly style guide presets", () => {
+describe("Arabic pack compatibility: Egyptian-friendly style guide presets", () => {
   it("provides concise, warm, and formal presets with guidelines and prompt renderer", () => {
     expect(Object.keys(EGYPTIAN_STYLE_PRESETS)).toEqual(["concise", "warm", "formal"]);
     for (const preset of Object.values(EGYPTIAN_STYLE_PRESETS)) {

@@ -1,7 +1,7 @@
 {
   "name": "@open-instinct/arabic-ux",
-  "version": "0.1.0",
-  "description": "Arabic-first UX primitives: dialect detection, timezone-aware date/time parsing, BiDi isolation, strict approval verdicts, and Egyptian style presets",
+  "version": "0.2.0",
+  "description": "Backward-compatible Arabic UX re-export layer over @open-instinct/language-ux ('ar' pack)",
   "license": "UNLICENSED",
   "type": "module",
   "main": "./dist/index.js",
@@ -21,6 +21,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run",
     "lint": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@open-instinct/language-ux": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
