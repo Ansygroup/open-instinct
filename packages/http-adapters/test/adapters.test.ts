@@ -59,3 +59,13 @@ it("checks ordered health and stops after one fallback", async () => {
   expect(await registry.run(async () => { throw new Error("fixture"); }, turn.signal)).toEqual({ ok: false, attempts: [{ adapterId: "first", reason: "unhealthy" }, { adapterId: "alt", reason: "failed" }] });
   expect(checked).toEqual(["first", "alt"]);
 });
+
+it("requires a separate exact HTTPS origin approval and keeps approval checks offline", () => {
+  const endpoint = "https://api.example.invalid/v1/chat/completions";
+  const secureEnv = env(endpoint);
+  expect(() => modelFromEnv(secureEnv)).toThrow(/APPROVED_ORIGIN/);
+  expect(() => modelFromEnv({ ...secureEnv, OI_MODEL_APPROVED_ORIGIN: "https://other.example.invalid" })).toThrow(/APPROVED_ORIGIN/);
+  expect(() => modelFromEnv({ ...secureEnv, OI_MODEL_APPROVED_ORIGIN: "https://api.example.invalid/" })).toThrow(/APPROVED_ORIGIN/);
+  expect(() => modelFromEnv({ ...secureEnv, OI_MODEL_APPROVED_ORIGIN: "http://api.example.invalid" })).toThrow(/APPROVED_ORIGIN/);
+  expect(modelFromEnv({ ...secureEnv, OI_MODEL_APPROVED_ORIGIN: "https://api.example.invalid" })).toBeDefined();
+});

@@ -14,7 +14,17 @@ function configured(env: Env, base: string) {
   if (env[`${base}_ENABLED`] !== "1") return;
   const endpoint = new URL(env[`${base}_URL`] ?? "");
   const loopback = endpoint.protocol === "http:" && endpoint.hostname === "127.0.0.1";
-  if ((!loopback && endpoint.protocol !== "https:") || endpoint.username || endpoint.password || endpoint.hash) throw new Error(`Invalid ${base}_URL`);
+  if (endpoint.username || endpoint.password || endpoint.hash) throw new Error(`Invalid ${base}_URL`);
+  if (!loopback) {
+    const name = `${base}_APPROVED_ORIGIN`;
+    const raw = env[name];
+    let approved: URL | undefined;
+    try { if (raw) approved = new URL(raw); } catch { /* Report one stable configuration error below. */ }
+    if (endpoint.protocol !== "https:" || !approved || approved.protocol !== "https:" ||
+        raw !== approved.origin || approved.origin !== endpoint.origin) {
+      throw new Error(`Invalid ${name}: set the exact HTTPS origin independently of ${base}_URL`);
+    }
+  }
   const token = env[`${base}_TOKEN`];
   if (!token || /\s/.test(token)) throw new Error(`Missing or invalid ${base}_TOKEN`);
   const timeoutMs = number(env, `${base}_TIMEOUT_MS`, 15_000, 120_000, true);
