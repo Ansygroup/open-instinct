@@ -16,7 +16,7 @@ function step(executable, args) {
 }
 step(process.execPath, ["tools/check-node.mjs", "--strict"]);
 const packages = ["perf", "language-ux", "owner-policy", "outcome-ledger", "agent-orchestra", "voice-telephony",
-  "eval-harness", "http-adapters", "regret-model", "skill-lab", "api-mcp", "web-console", "plugin-skills"];
+  "eval-harness", "http-adapters", "regret-model", "skill-lab", "api-mcp", "web-console", "super-cli", "plugin-skills"];
 for (const name of packages) {
   step("pnpm", ["--filter", `@open-instinct/${name}`, "build"]);
   step("pnpm", ["--filter", `@open-instinct/${name}`, "test"]);

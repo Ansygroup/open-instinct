@@ -43,7 +43,7 @@ export const LAYER_GROUPS = Object.freeze({
     "context",
     "keenable",
   ],
-  shells: ["server", "gateway", "cli", "api-mcp", "web-console"],
+  shells: ["server", "gateway", "cli", "api-mcp", "web-console", "super-cli"],
 });
 
 const ALL_NON_LEAF_FOR_LANGUAGE = [

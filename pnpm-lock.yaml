@@ -566,6 +566,40 @@ importers:
         specifier: ^3.2.4
         version: 3.2.7(@types/node@22.20.5)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.0)
 
+  packages/super-cli:
+    dependencies:
+      '@open-instinct/agent-orchestra':
+        specifier: workspace:*
+        version: link:../agent-orchestra
+      '@open-instinct/api-mcp':
+        specifier: workspace:*
+        version: link:../api-mcp
+      '@open-instinct/eval-harness':
+        specifier: workspace:*
+        version: link:../eval-harness
+      '@open-instinct/outcome-ledger':
+        specifier: workspace:*
+        version: link:../outcome-ledger
+      '@open-instinct/owner-policy':
+        specifier: workspace:*
+        version: link:../owner-policy
+      '@open-instinct/skill-lab':
+        specifier: workspace:*
+        version: link:../skill-lab
+      '@open-instinct/web-console':
+        specifier: workspace:*
+        version: link:../web-console
+    devDependencies:
+      '@types/node':
+        specifier: ^22.15.0
+        version: 22.20.5
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/node@22.20.5)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.0)
+
   packages/tool-runtime:
     dependencies:
       '@open-instinct/owner-policy':

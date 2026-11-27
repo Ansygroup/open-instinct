@@ -31,7 +31,7 @@ export interface CatalogRequest {
   readonly method: string; readonly path: string; readonly remoteAddress: string;
   readonly host: string; readonly authorization?: string; readonly ownerToken?: string; readonly origin?: string; readonly body?: string;
 }
-export interface CatalogResponse { readonly status: number; readonly body?: unknown }
+export interface CatalogResponse { readonly status: number; readonly body?: unknown; readonly contentType?: string; readonly headers?: Readonly<Record<string, string>> }
 export type CatalogHandler = (req: CatalogRequest) => CatalogResponse;
 
 /** The exact same handler is exercised by the fixture transport and HTTP adapter. */
@@ -115,8 +115,8 @@ function listener(handle: CatalogHandler, loopback: boolean): RequestListener {
       const result = handle({ method: req.method ?? "", path: req.url ?? "", remoteAddress: req.socket.remoteAddress ?? "",
         host: req.headers.host ?? "", authorization: req.headers.authorization, origin: req.headers.origin, ownerToken: typeof req.headers["x-oi-owner-token"] === "string" ? req.headers["x-oi-owner-token"] : undefined,
         body: Buffer.concat(chunks).toString("utf8") });
-      res.writeHead(result.status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-      res.end(result.body === undefined ? undefined : JSON.stringify(result.body));
+      res.writeHead(result.status, { "content-type": result.contentType ?? "application/json; charset=utf-8", "cache-control": "no-store", "x-content-type-options": "nosniff", ...result.headers });
+      res.end(result.body === undefined ? undefined : result.contentType && typeof result.body === "string" ? result.body : JSON.stringify(result.body));
     } catch {
       if (!res.headersSent) res.writeHead(400).end();
       else res.destroy();

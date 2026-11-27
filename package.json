@@ -32,5 +32,8 @@
     "patchedDependencies": {
       "@inkbox/sdk@0.7.13": "patches/@inkbox__sdk@0.7.13.patch"
     }
+  },
+  "bin": {
+    "open-instinct-super": "./open-instinct-super"
   }
 }

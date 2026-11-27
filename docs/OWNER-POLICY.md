@@ -3,7 +3,7 @@
 
 ## Overview
 
-In the new Open Instinct packages (`@open-instinct/voice-telephony`, `@open-instinct/tool-runtime`, `@open-instinct/agent-orchestra` `PermissionBroker`, and `@open-instinct/regret-model`), **the owner is the sole authority**. There are no hard-coded restrictions baked into the new runtime layer:
+In the new Open Instinct packages (`@open-instinct/voice-telephony`, `@open-instinct/tool-runtime`, `@open-instinct/agent-orchestra` `PermissionBroker`, and `@open-instinct/regret-model`), **the owner is the sole authority**. Autonomy settings govern the enabled ports; they do not start any provider or skip authenticated owner decisions:
 
 - **Default = Fully Autonomous (`AUTONOMOUS_OWNER_POLICY_DEFAULTS`):** Out of the box, every approval prompt, trust-tier block, voice quiet-hours check, caller-ID announcement, recording consent prompt, Do-Not-Call list check, emergency-number block, voice-payment block, budget ceiling, exec `cwd` jail / binary allowlist / network block, and regret-model hard floor starts **switched OFF** (`allow_autonomous`).
 - **Switchable Per Subsystem, Per Tool, and Per Action:** You can enable gates globally for a subsystem (e.g., `voice.requireOwnerApproval = true`), per tool (`setToolOverride("bank.transfer", "block")`), or per specific action (`setActionOverride("voice.dial", "require_approval")`).
@@ -19,6 +19,12 @@ When evaluating any action (`store.evaluate(...)`):
 2. **Per-Action Override (`actionOverrides[action]`):** Beats per-tool overrides so you can block or allow one specific sub-action inside a broader tool.
 3. **Per-Tool Override (`toolOverrides[toolName]`):** Applies across all actions of a named tool.
 4. **Subsystem Setting / Default Autonomous:** Falls back to the subsystem setting if switched on, or `allow_autonomous` by default.
+
+## Local operation and replay
+
+Use `./open-instinct-super policy show` and, for typed settings, `./open-instinct-super policy set regretModel.vetoThreshold 0.65`. The JSONL journal records each change before it applies and replay restores settings, overrides, scoped rules with their original times, verification waivers and the API exposure flag. The launcher always remains loopback-only and fixture-only, regardless of the exposure flag. See the [quickstart](./QUICKSTART.md).
+
+Ledger-backed tasks must still pass verification before they are marked done. An authenticated owner control plane may explicitly waive that task's gate with `setTaskVerificationRequired(taskId, false)`; the ledger still records the decision and evidence checks. A separate `OI_API_OWNER_TOKEN` is required for console approval or skill promotion. Its short-lived challenge binds target and choice; consumed challenges and raw credentials are not written to the journal. The decision and a digest of the challenge are audited. Without owner authentication, those live controls are unavailable. This is separate from configurable automation gates.
 
 ## Legal & Regulatory Responsibility Note
 
