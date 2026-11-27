@@ -62,12 +62,17 @@ export class LiveEvaluationSafety {
     if (this.#reason !== "task_limit") this.#cancel.abort(this.#reason);
     throw new Error(`Evaluation stopped: ${this.#reason}`);
   }
+  #reservedMicros(consentId?: string) {
+    let total = 0;
+    for (const entry of this.#reserved.values()) if (consentId === undefined || entry.consentId === consentId) total += entry.reserveMicros;
+    return total;
+  }
   #poll() {
     if (this.#reason && this.#reason !== "task_limit") return;
     const settings = this.policy.settings.liveEval;
     if (!settings.enabled) this.#reason = "disabled";
     else if (settings.expiresAtMs === null || this.#clock() >= settings.expiresAtMs) this.#reason = "expired";
-    else if (this.#spent > settings.maxSpendMicros) this.#reason = "budget";
+    else if (this.#reservedMicros() > settings.maxSpendMicros - this.#spent) this.#reason = "budget";
     if (this.#reason && this.#reason !== "task_limit") this.#cancel.abort(this.#reason);
   }
   tick(): void {
@@ -98,10 +103,8 @@ export class LiveEvaluationSafety {
     if (!consent || this.#revoked.has(consent.subjectId) || this.#clock() >= consent.expiresAtMs) throw new Error("Active evaluation consent required");
     if (!consent.corpus.includes(input.corpus) || !consent.tasks.includes(input.task) || !consent.primaryProviders.includes(input.provider) ||
       (input.shadowProvider !== undefined && (!settings.shadowEnabled || !consent.shadowProviders.includes(input.shadowProvider)))) throw new Error("Evaluation outside consented scope");
-    let allReserved = 0, consentReserved = 0;
-    for (const entry of this.#reserved.values()) { allReserved += entry.reserveMicros; if (entry.consentId === consent.id) consentReserved += entry.reserveMicros; }
-    if (input.reserveMicros > settings.maxSpendMicros - this.#spent - allReserved) this.#stop("budget");
-    if (input.reserveMicros > consent.maxSpendMicros - (this.#spentByConsent.get(consent.id) ?? 0) - consentReserved) throw new Error("Consent budget exceeded");
+    if (input.reserveMicros > settings.maxSpendMicros - this.#spent - this.#reservedMicros()) this.#stop("budget");
+    if (input.reserveMicros > consent.maxSpendMicros - (this.#spentByConsent.get(consent.id) ?? 0) - this.#reservedMicros(consent.id)) throw new Error("Consent budget exceeded");
     const fields = redactEvaluationFields(input.fields, Object.fromEntries(consent.fields.map(f => [f, "text"])));
     this.#seen.add(input.episodeId);
     this.#reserved.set(input.episodeId, { consentId: consent.id, subjectId: consent.subjectId, reserveMicros: input.reserveMicros });

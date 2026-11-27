@@ -64,3 +64,18 @@ it("kills or withdraws in-flight work; withdrawal deletes artifacts and removes 
   expect(fixture.artifacts.size).toBe(0); expect(fixture.gate.aggregate()).toMatchObject({ episodes: 1, costMicros: 10 });
   expect(() => fixture.prepare("four")).toThrow(/consent/);
 });
+
+it("aborts active reservations when the owner lowers the ceiling below spend plus outstanding work", () => {
+  const { gate, policy, prepare } = setup();
+  prepare("settled"); gate.finish("settled", outcome);
+  const one = prepare("active-one");
+  const two = prepare("active-two");
+  policy.updateSettings({ liveEval: { maxSpendMicros: 30 } }); gate.tick();
+  expect(one.signal.aborted).toBe(false);
+  policy.updateSettings({ liveEval: { maxSpendMicros: 29 } }); gate.tick();
+  expect(gate.stopReason).toBe("budget");
+  expect(one.signal.reason).toBe("budget");
+  expect(two.signal.aborted).toBe(true);
+  gate.finish("active-one", outcome);
+  expect(gate.aggregate().episodes).toBe(1);
+});
