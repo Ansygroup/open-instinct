@@ -92,6 +92,10 @@
     "pluginSkills.load.fixture": {
       "maxMeanMs": 0.75,
       "maxP95Ms": 2
+    },
+    "pluginSkills.signaturePayload": {
+      "maxMeanMs": 0.18,
+      "maxP95Ms": 0.5
     }
   }
 }

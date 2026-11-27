@@ -478,6 +478,9 @@ importers:
       '@open-instinct/eval-harness':
         specifier: workspace:*
         version: link:../eval-harness
+      '@open-instinct/owner-policy':
+        specifier: workspace:*
+        version: link:../owner-policy
       '@open-instinct/skill-lab':
         specifier: workspace:*
         version: link:../skill-lab

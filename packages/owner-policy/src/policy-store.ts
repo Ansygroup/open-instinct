@@ -1,3 +1,4 @@
+import { createPublicKey } from "node:crypto";
 // Copyright (c) the project owner
 
 export interface QuietHoursSetting {
@@ -163,6 +164,10 @@ export interface OwnerPolicyAuditEntry {
     | "settings.updated"
     | "verification.task_override"
     | "api.network_exposure"
+    | "plugin.signature_required"
+    | "plugin.key_approved"
+    | "plugin.key_revoked"
+    | "plugin.version_accepted"
     | "tool_override.set"
     | "tool_override.cleared"
     | "action_override.set"
@@ -294,6 +299,10 @@ export class OwnerPolicyStore {
       case "settings.updated": this.updateSettings(data); break;
       case "verification.task_override": this.setTaskVerificationRequired(text(data.taskId), flag(data.required)); break;
       case "api.network_exposure": this.setApiNetworkExposure(flag(data.enabled)); break;
+      case "plugin.signature_required": this.setPluginSignaturesRequired(flag(data.required)); break;
+      case "plugin.key_approved": this.approvePluginPublisherKey(text(data.publisher), text(data.keyId), text(data.publicKeyPem)); break;
+      case "plugin.key_revoked": this.revokePluginPublisherKey(text(data.publisher), text(data.keyId)); break;
+      case "plugin.version_accepted": this.acceptPluginVersion(text(data.publisher), text(data.skillId), text(data.version), text(data.digest)); break;
       case "tool_override.set": this.setToolOverride(text(data.toolName), effect(data.effect)); break;
       case "tool_override.cleared": this.setToolOverride(text(data.toolName), null); break;
       case "action_override.set": this.setActionOverride(text(data.action), effect(data.effect)); break;
@@ -577,6 +586,61 @@ export class OwnerPolicyStore {
           ? "Matching rule expired; fell through to default autonomous allow"
           : "Default owner policy is autonomous allow",
     };
+  }
+
+  #pluginSignaturesRequired = false;
+  readonly #pluginKeys = new Map<string, string>();
+  readonly #revokedPluginKeys = new Set<string>();
+  readonly #revokedPluginKeyMaterial = new Set<string>();
+  readonly #pluginVersions = new Map<string, { version: string; digest: string }>();
+  #pluginKey(publisher: string, keyId: string) {
+    if (![publisher, keyId].every(v => /^[a-zA-Z0-9._-]{1,100}$/.test(v))) throw new Error("Invalid plugin publisher or key ID");
+    return JSON.stringify([publisher, keyId]);
+  }
+  public requiresPluginSignatures(): boolean { return this.#pluginSignaturesRequired; }
+  public setPluginSignaturesRequired(required: boolean, actor = "owner"): void {
+    if (typeof required !== "boolean") throw new Error("Expected signature requirement boolean");
+    this.appendAudit(actor, "plugin.signature_required", "Changed plugin signature requirement", { required });
+    this.#pluginSignaturesRequired = required;
+  }
+  public approvePluginPublisherKey(publisher: string, keyId: string, publicKeyPem: string, actor = "owner"): void {
+    const key = this.#pluginKey(publisher, keyId);
+    if (!/^-----BEGIN PUBLIC KEY-----\s/.test(publicKeyPem) || publicKeyPem.length > 4096) throw new Error("Expected a public key PEM");
+    const parsed = createPublicKey(publicKeyPem);
+    if (parsed.asymmetricKeyType !== "ed25519") throw new Error("Expected an Ed25519 publisher key");
+    const pem = parsed.export({ type: "spki", format: "pem" }).toString();
+    if (this.#revokedPluginKeys.has(key) || this.#revokedPluginKeyMaterial.has(pem)) throw new Error("Publisher key was revoked");
+    if (this.#pluginKeys.has(key)) throw new Error("Publisher key ID already exists");
+    this.appendAudit(actor, "plugin.key_approved", "Approved plugin publisher public key", { publisher, keyId, publicKeyPem: pem });
+    this.#pluginKeys.set(key, pem);
+  }
+  public revokePluginPublisherKey(publisher: string, keyId: string, actor = "owner"): void {
+    const key = this.#pluginKey(publisher, keyId);
+    if (this.#revokedPluginKeys.has(key)) return;
+    this.appendAudit(actor, "plugin.key_revoked", "Revoked plugin publisher key", { publisher, keyId });
+    this.#revokedPluginKeys.add(key);
+    const pem = this.#pluginKeys.get(key);
+    if (pem) this.#revokedPluginKeyMaterial.add(pem);
+  }
+  public pluginPublisherKey(publisher: string, keyId: string): string | undefined {
+    const key = this.#pluginKey(publisher, keyId);
+    const pem = this.#pluginKeys.get(key);
+    return this.#revokedPluginKeys.has(key) || (pem && this.#revokedPluginKeyMaterial.has(pem)) ? undefined : pem;
+  }
+  public assertPluginVersion(publisher: string, skillId: string, version: string, digest: string): boolean {
+    const pattern = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
+    if (!pattern.test(version) || !/^sha256:[a-f0-9]{64}$/.test(digest)) throw new Error("Invalid plugin version or digest");
+    const previous = this.#pluginVersions.get(this.#pluginKey(publisher, skillId));
+    if (!previous) return true;
+    const from = previous.version.split(".").map(Number);
+    const order = version.split(".").map((part, i) => Number(part) - from[i]!).find(n => n !== 0) ?? 0;
+    if (order < 0 || (order === 0 && digest !== previous.digest)) throw new Error("Plugin rollback or version content conflict");
+    return order > 0;
+  }
+  public acceptPluginVersion(publisher: string, skillId: string, version: string, digest: string, actor = "plugin-verifier"): void {
+    if (!this.assertPluginVersion(publisher, skillId, version, digest)) return;
+    this.appendAudit(actor, "plugin.version_accepted", "Accepted verified plugin version", { publisher, skillId, version, digest });
+    this.#pluginVersions.set(this.#pluginKey(publisher, skillId), { version, digest });
   }
 
   #apiNetworkExposure = false;

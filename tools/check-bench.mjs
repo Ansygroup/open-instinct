@@ -39,7 +39,7 @@ import { parseChatStream } from "../packages/http-adapters/dist/index.js";
 
 import { ContentHashArtifactStore, shadowModel } from "../packages/eval-harness/dist/index.js";
 
-import { loadSkillPlugin } from "../packages/plugin-skills/dist/index.js";
+import { loadSkillPlugin, skillSignaturePayload } from "../packages/plugin-skills/dist/index.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_BUDGET_PATH = path.join(REPO_ROOT, "bench", "budgets.json");
@@ -288,6 +288,10 @@ export async function runCoreBenchSuite() {
 
   const sample = path.join(REPO_ROOT, "packages/plugin-skills/samples/meeting-notes/1.1.0");
   bench.add("pluginSkills.load.fixture", () => loadSkillPlugin(sample), { iterations: 100, warmupIterations: 20 });
+
+  const signingFiles = ["manifest.json", "entry.json", "tests.json"].map(name => fs.readFileSync(path.join(sample, name), "utf8"));
+  const signingManifest = JSON.parse(signingFiles[0]);
+  bench.add("pluginSkills.signaturePayload", () => skillSignaturePayload(signingManifest, signingFiles[1], signingFiles[2]));
 
   const journalDir = fs.mkdtempSync(path.join(tmpdir(), "oi-bench-"));
   try {

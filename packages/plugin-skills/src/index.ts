@@ -1,18 +1,21 @@
 // Copyright (c) the project owner
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, verify } from "node:crypto";
 import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { OrchestraEventLog } from "@open-instinct/agent-orchestra";
 import { Checkers } from "@open-instinct/eval-harness";
+import type { OwnerPolicyStore } from "@open-instinct/owner-policy";
 import type { SkillLab } from "@open-instinct/skill-lab";
 
 type RecordRow = Readonly<Record<string, string>>;
 export interface PluginFixture { readonly id: string; readonly tools: Readonly<Record<string, readonly RecordRow[]>>; readonly expectContains: readonly string[] }
 type Section = { readonly heading: string; readonly tool: string; readonly fields: readonly string[]; readonly limit: number; readonly where?: { readonly field: string; readonly equals: string } };
+type PluginSignature = { readonly algorithm: "placeholder"; readonly keyId: "UNSIGNED_LOCAL_FIXTURE"; readonly value: null } |
+  { readonly algorithm: "ed25519"; readonly publisher: string; readonly keyId: string; readonly value: string };
 export interface LoadedSkillPlugin {
   readonly manifest: { readonly format: "oi-skill-v1"; readonly id: string; readonly version: string; readonly entry: "entry.json"; readonly tests: "tests.json";
     readonly needs: { readonly tools: readonly string[]; readonly policy: readonly string[] };
-    readonly signature: { readonly algorithm: "placeholder"; readonly keyId: "UNSIGNED_LOCAL_FIXTURE"; readonly value: null } };
+    readonly signature: PluginSignature };
   readonly entry: { readonly format: "oi-skill-entry-v1"; readonly title: string; readonly sections: readonly Section[] };
   readonly tests: readonly PluginFixture[];
   readonly contentHash: string;
@@ -22,7 +25,28 @@ const fixtureKey = /^fixture\.[a-z][a-z0-9.-]{1,80}$/;
 const fieldKey = /^[a-z][a-z0-9_]{0,30}$/;
 const version = /^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/;
 const MAX_FILE = 64 * 1024;
-const loaded = new WeakSet<object>();
+const loaded = new WeakMap<object, { policy?: OwnerPolicyStore }>();
+const verifyKeys = new Map<string, ReturnType<typeof createPublicKey>>();
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value !== null && typeof value === "object") return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical((value as Record<string, unknown>)[key])}`).join(",")}}`;
+  return JSON.stringify(value);
+}
+/** v1 signing payload. File text binds exact UTF-8 bytes, while manifest object keys are sorted recursively. */
+export function skillSignaturePayload(manifest: Record<string, unknown>, entryText: string, testText: string): Buffer {
+  const sig = record(manifest.signature, "signature");
+  const { value: _excluded, ...metadata } = sig;
+  return Buffer.from(canonical(["open-instinct-skill-signature-v1", { ...manifest, signature: metadata }, entryText, testText]), "utf8");
+}
+function assertUsable(plugin: LoadedSkillPlugin) {
+  const binding = loaded.get(plugin);
+  if (!binding) throw new Error("Unvalidated plugin package");
+  const sig = plugin.manifest.signature;
+  if (sig.algorithm === "ed25519") {
+    if (!binding.policy?.pluginPublisherKey(sig.publisher, sig.keyId)) throw new Error("Untrusted or revoked plugin publisher key");
+    binding.policy.assertPluginVersion(sig.publisher, plugin.manifest.id, plugin.manifest.version, plugin.contentHash);
+  } else if (binding.policy?.requiresPluginSignatures()) throw new Error("Owner requires plugin signatures");
+}
 function record(value: unknown, label: string): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`Invalid ${label}`);
   return value as Record<string, unknown>;
@@ -45,9 +69,9 @@ function read(dir: string, basename: string) {
   try {
     const stats = fstatSync(fd);
     if (!stats.isFile() || stats.size > MAX_FILE) throw new Error(`Invalid or oversized ${basename}`);
-    const body = readFileSync(fd, "utf8");
-    if (Buffer.byteLength(body) > MAX_FILE) throw new Error(`Oversized ${basename}`);
-    return body;
+    const body = readFileSync(fd);
+    if (body.byteLength > MAX_FILE) throw new Error(`Oversized ${basename}`);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body);
   } finally { closeSync(fd); }
 }
 function freeze<T>(value: T): T {
@@ -64,15 +88,35 @@ function fixture(input: unknown): PluginFixture {
 }
 
 /** Three inert JSON files. No dynamic imports, executable entries, templated expressions or network/tool dispatch. */
-export function loadSkillPlugin(directory: string): LoadedSkillPlugin {
+export function loadSkillPlugin(directory: string, options: { mode?: "fixture" | "trusted"; ownerPolicy?: OwnerPolicyStore } = {}): LoadedSkillPlugin {
   const dir = realpathSync(directory);
   const contents = [read(dir, "manifest.json"), read(dir, "entry.json"), read(dir, "tests.json")] as const;
   const m = record(JSON.parse(contents[0]), "manifest");
   const policy = record(m.needs, "declared needs");
   const signature = record(m.signature, "signature placeholder");
   if (m.format !== "oi-skill-v1" || m.entry !== "entry.json" || m.tests !== "tests.json") throw new Error("Unsupported skill package format");
-  if (signature.algorithm !== "placeholder" || signature.keyId !== "UNSIGNED_LOCAL_FIXTURE" || signature.value !== null) throw new Error("Only unsigned fixture signature placeholders are accepted");
   const id = text(m.id, "skill ID", skillId), ver = text(m.version, "version", version);
+  const digest = `sha256:${createHash("sha256").update(JSON.stringify(contents)).digest("hex")}`;
+  const owner = options.ownerPolicy;
+  let checkedSignature: PluginSignature;
+  if (signature.algorithm === "ed25519") {
+    const publisher = text(signature.publisher, "publisher", /^[a-zA-Z0-9._-]{1,100}$/);
+    const keyId = text(signature.keyId, "publisher key ID", /^[a-zA-Z0-9._-]{1,100}$/);
+    const value = text(signature.value, "Ed25519 signature", /^[A-Za-z0-9_-]{86}$/);
+    const raw = Buffer.from(value, "base64url");
+    if (raw.length !== 64 || raw.toString("base64url") !== value) throw new Error("Invalid Ed25519 signature encoding");
+    const pem = owner?.pluginPublisherKey(publisher, keyId);
+    if (!pem || !owner) throw new Error("Untrusted or revoked plugin publisher key");
+    let key = verifyKeys.get(pem);
+    if (!key) { key = createPublicKey(pem); if (verifyKeys.size >= 64) verifyKeys.clear(); verifyKeys.set(pem, key); }
+    if (!verify(null, skillSignaturePayload(m, contents[1], contents[2]), key, raw)) throw new Error("Plugin signature verification failed");
+    owner.assertPluginVersion(publisher, id, ver, digest);
+    checkedSignature = { algorithm: "ed25519", publisher, keyId, value };
+  } else {
+    if (signature.algorithm !== "placeholder" || signature.keyId !== "UNSIGNED_LOCAL_FIXTURE" || signature.value !== null) throw new Error("Invalid signature or unsigned fixture placeholder");
+    if ((options.mode ?? "fixture") !== "fixture" || owner?.requiresPluginSignatures()) throw new Error("Unsigned plugins are permitted only in fixture mode when owner signatures are optional");
+    checkedSignature = { algorithm: "placeholder", keyId: "UNSIGNED_LOCAL_FIXTURE", value: null };
+  }
   const declared = { tools: uniqueKeys(policy.tools, "tool need", fixtureKey), policy: uniqueKeys(policy.policy, "policy need", fixtureKey, 0) };
   const e = record(JSON.parse(contents[1]), "entry");
   if (e.format !== "oi-skill-entry-v1") throw new Error("Unsupported skill entry format");
@@ -89,27 +133,28 @@ export function loadSkillPlugin(directory: string): LoadedSkillPlugin {
   if (new Set(tests.map(t => t.id)).size !== tests.length) throw new Error("Duplicate fixture test ID");
   for (const test of tests) if (Object.keys(test.tools).some(name => !declared.tools.includes(name))) throw new Error("Undeclared tool in plugin tests");
   const plugin: LoadedSkillPlugin = freeze({ manifest: { format: "oi-skill-v1", id, version: ver, entry: "entry.json", tests: "tests.json", needs: declared,
-    signature: { algorithm: "placeholder", keyId: "UNSIGNED_LOCAL_FIXTURE", value: null } },
+    signature: checkedSignature },
     entry: { format: "oi-skill-entry-v1", title: text(e.title, "entry title"), sections }, tests,
-    contentHash: `sha256:${createHash("sha256").update(JSON.stringify(contents)).digest("hex")}` });
-  loaded.add(plugin);
+    contentHash: digest });
+  if (checkedSignature.algorithm === "ed25519") owner!.acceptPluginVersion(checkedSignature.publisher, id, ver, digest);
+  loaded.set(plugin, { policy: owner });
   return plugin;
 }
 
 export class PluginSkillRegistry {
   readonly #plugins = new Map<string, LoadedSkillPlugin>();
   register(plugin: LoadedSkillPlugin) {
-    if (!loaded.has(plugin)) throw new Error("Load the fixture package before registering");
+    assertUsable(plugin);
     const key = `${plugin.manifest.id}@${plugin.manifest.version}`;
     if (this.#plugins.has(key)) throw new Error("Plugin version already registered");
     this.#plugins.set(key, plugin);
   }
-  get(id: string, version: string): LoadedSkillPlugin | undefined { return this.#plugins.get(`${id}@${version}`); }
+  get(id: string, version: string): LoadedSkillPlugin | undefined { const item = this.#plugins.get(`${id}@${version}`); if (item) assertUsable(item); return item; }
   list(): readonly LoadedSkillPlugin[] { return [...this.#plugins.values()]; }
 }
 
 export function runPluginFixture(plugin: LoadedSkillPlugin, data: PluginFixture, enabledPolicies: ReadonlySet<string>) {
-  if (!loaded.has(plugin)) throw new Error("Unvalidated plugin package");
+  assertUsable(plugin);
   if (plugin.manifest.needs.policy.some(key => !enabledPolicies.has(key))) throw new Error("Missing declared fixture policy");
   const cache = new Map<string, RecordRow[]>();
   const result = [plugin.entry.title];

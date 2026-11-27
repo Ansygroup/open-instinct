@@ -35,6 +35,7 @@
   "dependencies": {
     "@open-instinct/agent-orchestra": "workspace:*",
     "@open-instinct/eval-harness": "workspace:*",
-    "@open-instinct/skill-lab": "workspace:*"
+    "@open-instinct/skill-lab": "workspace:*",
+    "@open-instinct/owner-policy": "workspace:*"
   }
 }
