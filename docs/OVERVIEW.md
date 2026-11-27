@@ -1,6 +1,6 @@
 # Open Instinct Super: what you can try today
 
-Open Instinct Super is a local workbench for running and reviewing assistant tasks. It can show what a task did, record its result and evidence, and ask the owner to decide when a rule calls for it. The packaged demo uses made-up tasks and responses: it does not contact a model, make a phone call, or connect an account. Earlier rounds added metadata-only tool discovery, fixture-backed quality tools and skills, deterministic plain-file memory export/recall, replayable trace bundles and fake-only voice-provider swaps. **Round 13** brings a bounded, read-only outcome-ledger projection and replayed traces into the local console, adds a validated flow editor with fake-channel dry runs, and checks the packaged fixture UI in Chromium at desktop/mobile sizes in English LTR and Arabic RTL. The wider repository includes upstream integrations; their presence does not mean the demo uses them or that this round verified them.
+Open Instinct Super is a local workbench for running and reviewing assistant tasks. It can show what a task did, record its result and evidence, and ask the owner to decide when a rule calls for it. The packaged demo uses made-up tasks and responses: it does not contact a model, make a phone call, or connect an account. Earlier rounds added metadata-only tool discovery, fixture-backed quality tools and skills, deterministic plain-file memory export/recall, replayable trace bundles and fake-only voice-provider swaps. **Round 13** brings a bounded, read-only outcome-ledger projection and replayed traces into the local console, adds a validated flow editor with fake-channel dry runs, and checks the packaged fixture UI in Chromium at desktop/mobile sizes in English LTR and Arabic RTL. Round 15 adds a bounded output ceiling for untrusted web answers and an offline synthetic finance-fixture catalog; it does not enable a market feed, provider or trading service. The wider repository includes upstream integrations; their presence does not mean the demo uses them or that this round verified them.
 
 ## How it fits together
 
@@ -20,6 +20,7 @@ The owner can watch a task in the console and review a pending decision. Optiona
 
 | Capability | Built | Tested with fakes or locally | Proven live |
 | --- | --- | --- | --- |
+| Synthetic finance fixtures | Yes | Eight immutable invented datasets; schema invariants and ledger arithmetic use local tests | None; no market feed, account, execution engine, or investment advice |
 | Task runs, owner rules and outcome records | Yes | Fake tasks, replay, and owner decision tests | None |
 | Plugin publisher checks | Yes | Temporary signing keys; tests for altered files, old versions and revoked keys | None |
 | Live-evaluation safeguards | Local controls only | Consent, redaction, stop rules and withdrawal with made-up data | None |
@@ -30,7 +31,7 @@ The owner can watch a task in the console and review a pending decision. Optiona
 | Journal failure and recovery | Yes | Temporary directories, simulated disk-full and a recovery drill on a copy | None |
 | Model, speech and phone integrations | Opt-in model/speech adapter contracts and a phone-provider interface | Fake model/speech responses and simulated calls only | None |
 | Tool catalog and quality tools | Metadata-only catalog; docs lookup, browser inspection and UI assertions | Fixture documents and fake browser for tool tests; Chromium console audit used local assets only | None |
-| Versioned plugin skills | Five inert sample skills and authoring guide | Local fixture loading and package tests | None |
+| Versioned plugin skills | Existing samples plus ten inert Round 15 source-adapted fixtures and an authoring guide | Local fixture loading and package tests | None |
 | Plain-file memory | Stable Markdown export, checksum verification and deterministic read-only recall | Temporary files, corruption/symlink tests and package-scoped checks | None |
 | Replayable trace bundles | Canonical checksummed event bundle, deterministic span tree and console panel | Local event fixtures, tamper/shape tests and escaping checks | No live agent-to-console trace feed |
 | Voice provider swap | Atomic STT/TTS pair selection at a turn boundary | Fake adapters and fake clock only; no external calls | None |
@@ -52,6 +53,7 @@ Start with the [quickstart](QUICKSTART.md). The [Round 7 local checks](ROUND-7-L
 | `context` | Upstream connection for live web answers. |
 | `core` | Upstream assistant runtime for prompts, tools, memory and schedules. |
 | `eval-harness` | Compares recorded runs and supplies local safeguards for a possible future evaluation. |
+| `finance-fixtures` | Provides eight immutable synthetic OHLCV, quote, execution-event, and cash-ledger fixtures; no live market data or execution. |
 | `flows` | Validates flow definitions and runs them through explicit channel/action/clock ports; the console editor's dry runs use fakes only. |
 | `gateway` | Upstream relay that routes messages to hosted agents. |
 | `http-adapters` | Optional model and speech connections, plus the agreed shape of a phone provider connection. |
@@ -64,7 +66,7 @@ Start with the [quickstart](QUICKSTART.md). The [Round 7 local checks](ROUND-7-L
 | `owner-policy` | Lets the owner manage permissions, temporary rules, trusted publishers and audit history. |
 | `payments` | Upstream wallet package, untouched by this work and not exercised. |
 | `perf` | Runs work in parallel, handles fast-moving streams and measures fixture speed. |
-| `plugin-skills` | Loads versioned skill descriptions and checks publisher signatures when required; includes five inert local samples and an authoring guide. |
+| `plugin-skills` | Loads versioned skill descriptions and checks publisher signatures when required; includes existing fixtures plus 10 inert source-adapted samples and an authoring guide. |
 | `regret-model` | Uses past approvals and corrections to estimate possible objections; automatic thresholds are off by default. |
 | `server` | Upstream assistant process for chat, scheduling and incoming messages. |
 | `skill-lab` | Compares skill versions offline and records the owner's promotion decision. |

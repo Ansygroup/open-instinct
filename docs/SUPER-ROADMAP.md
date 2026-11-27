@@ -295,11 +295,21 @@ Reviewed OpenMausBot at `95f3c9f1628ce72b8b83373af7bfa46400f1c187`; its root Apa
 4. Rehearse the local export on a clean clone/machine and verify dependency preparation; test storage recovery/backup on the intended filesystem. The bundle and checksum do not establish offline installation or sender authenticity.
 5. Keep live providers, external effects and evaluation disabled until separately approved and validated service by service.
 
+## Round 15 Status — local-only source work and synthetic fixtures
+
+| Part | Delivery | Focused evidence and boundary |
+| --- | --- | --- |
+| S — plugin skills | Added ten inert data-only adaptations to `@open-instinct/plugin-skills`; exact upstream snapshots, license copies, hashes and dispositions are recorded in the package and [`VENDORING.md`](VENDORING.md). | Node 22.19.0: package build passed; 18/18 tests passed. Fixtures use synthetic rows and existing owner-policy gates. |
+| C — Context.dev output ceiling | Added an original UTF-8 byte limiter for the final wrapped answer, preserving whole source URLs where possible and marking omitted content; no Headroom code or dependency is used. | Node 22.19.0: 9/9 tests and no-emit typecheck passed. **A successful Context package build remains unconfirmed** after resource-limit failures. |
+| F — finance fixtures | Added dependency-free `@open-instinct/finance-fixtures` with eight immutable, arbitrary-unit synthetic OHLCV, quote, execution-event and cash-ledger examples. See the [fixture guide](FINANCE-FIXTURES.md). | Node 22.19.0: 11/11 tests, package typecheck/build, architecture and offline docs checks passed. No upstream finance code/data, market feeds, accounts or execution service are included. |
+
+The exact per-file source dispositions are in [`VENDORING.md`](VENDORING.md); the [Round 15 local-check record](ROUND-15-LOCAL-CHECKS.md) separates supported-runtime evidence from the outstanding Context build. No full workspace suite or repository-wide typecheck was rerun. No push, deployment, live provider, broker, account or user data was used.
+
 ---
 
 ## Prior Art and Ideas
 
-Most first-party packages in this repository are authored in clean TypeScript without external code. Round 11 adds one documented Apache-2.0 adaptation in `@open-instinct/audit-redaction`; its exact source files, commit, license and changes are recorded in [`docs/VENDORING.md`](./VENDORING.md), `third_party/`, and root [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md). Strictly copyleft/GPL or unclear-license voice/SIP stacks (`OHF-Voice/piper1-gpl`, `pjsip/pjproject`, `asterisk/asterisk`, `signalwire/freeswitch`) remain **explicitly excluded** and are never depended upon or copied. The Round 9 research synthesis records 15 GitHub API license/star snapshots and the ideas taken or declined in [RESEARCH-ROUND-9.md](RESEARCH-ROUND-9.md); `NOASSERTION` and `null` are preserved verbatim rather than guessed.
+Most first-party packages in this repository are authored in clean TypeScript without external code. Round 11 adds one documented Apache-2.0 adaptation in `@open-instinct/audit-redaction`; Round 15 Part S adds ten inert MIT/Apache-2.0 plugin-skill fixture adaptations, and Part F's finance package contains only original synthetic data plus idea-only source references. Exact source files, commits, licenses, hashes and dispositions are recorded in [`docs/VENDORING.md`](./VENDORING.md), `third_party/` and root [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md). Strictly copyleft/GPL or unclear-license voice/SIP stacks (`OHF-Voice/piper1-gpl`, `pjsip/pjproject`, `asterisk/asterisk`, `signalwire/freeswitch`) remain **explicitly excluded** and are never depended upon or copied. The Round 9 research synthesis records 15 GitHub API license/star snapshots and the ideas taken or declined in [RESEARCH-ROUND-9.md](RESEARCH-ROUND-9.md); `NOASSERTION` and `null` are preserved verbatim rather than guessed.
 
 | Project | Repository URL | License | Ideas & Architectural Patterns Adapted |
 | :--- | :--- | :--- | :--- |

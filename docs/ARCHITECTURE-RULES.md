@@ -17,10 +17,11 @@ Layer 1: Core Runtime Kernel            [core]
               │
               ▼
 Layer 0: Pure Engines & Domain Ports    [language-ux, arabic-ux, memory-evolve,
-                                         agent-orchestra, tool-runtime, audit-redaction]
+                                         agent-orchestra, tool-runtime, audit-redaction,
+                                         finance-fixtures]
 ```
 
-`@open-instinct/audit-redaction` is a zero-workspace-dependency leaf. `@open-instinct/tool-runtime` consumes its bounded projection at the audit-write boundary; the redactor does not depend on tool execution or storage.
+`@open-instinct/audit-redaction` and `@open-instinct/finance-fixtures` are zero-workspace-dependency leaves. The finance-fixtures package is immutable synthetic data only; it has no market-data or execution adapter. `@open-instinct/tool-runtime` consumes the redactor's bounded projection at the audit-write boundary; the redactor does not depend on tool execution or storage.
 
 ## Declarative Boundary Rules
 
@@ -28,8 +29,8 @@ All rules live as pure data (`ARCHITECTURE_RULES`) in `tools/check-architecture.
 
 | Rule ID | Source Package(s) | Forbidden Target Package(s) | Rationale |
 | :--- | :--- | :--- | :--- |
-| `no-foundation-to-core` | Layer 0 foundation packages, including `audit-redaction` | `core` | Layer 0 domain/engine packages must stay pure, fast, and reusable without pulling in the stateful core kernel. |
-| `no-foundation-to-adapters-or-shells` | Layer 0 foundation packages, including `audit-redaction` | `inkbox`, `whatsapp`, `atomicmail`, `network`, `payments`, `computer`, `apps`, `ample`, `context`, `keenable`, `server`, `gateway`, `cli` | Layer 0 ports must never depend on concrete channel SDKs, payment rails, or delivery shells. |
+| `no-foundation-to-core` | Layer 0 foundation packages, including `audit-redaction` and `finance-fixtures` | `core` | Layer 0 domain/engine packages must stay pure, fast, and reusable without pulling in the stateful core kernel. |
+| `no-foundation-to-adapters-or-shells` | Layer 0 foundation packages, including `audit-redaction` and `finance-fixtures` | `inkbox`, `whatsapp`, `atomicmail`, `network`, `payments`, `computer`, `apps`, `ample`, `context`, `keenable`, `server`, `gateway`, `cli` | Layer 0 ports must never depend on concrete channel SDKs, payment rails, or delivery shells. |
 | `no-tool-runtime-to-channels-or-payments` | `tool-runtime` | `inkbox`, `whatsapp`, `atomicmail`, `payments`, `network` | Tool execution sandboxes (`BrowserPort`, `ExecPort`) must never directly access outbound channels or payment rails. |
 | `no-language-ux-internal-deps` | `language-ux` | *(any `@open-instinct/*` package)* | `@open-instinct/language-ux` is a zero-workspace-dependency leaf library. |
 | `no-memory-evolve-internal-deps` | `memory-evolve` | *(any `@open-instinct/*` package)* | `@open-instinct/memory-evolve` is a zero-workspace-dependency leaf library. |
