@@ -14,3 +14,15 @@ export {
   type OpenTaskInput,
   type OutcomeTaskRecord,
 } from "./ledger.js";
+
+export {
+  SelfAuditVerifier,
+  buildWeakSpotReport,
+  validateProvenanceClaims,
+  type ClaimValidationIssue,
+  type ProvenanceClaim,
+  type ProvenanceTag,
+  type SelfAuditVerificationInput,
+  type SelfAuditVerificationResult,
+  type WeakSpotReport,
+} from "./verification.js";

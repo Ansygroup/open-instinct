@@ -26,6 +26,7 @@ import {
 import { detectLanguage, parseApprovalVerdict } from "../packages/language-ux/dist/index.js";
 import { OrchestraEventLog, replayEventLog } from "../packages/agent-orchestra/dist/index.js";
 import { OwnerPolicyStore } from "../packages/owner-policy/dist/index.js";
+import { OutcomeLedger, SelfAuditVerifier } from "../packages/outcome-ledger/dist/index.js";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const DEFAULT_BUDGET_PATH = path.join(REPO_ROOT, "bench", "budgets.json");
@@ -161,6 +162,39 @@ export async function runCoreBenchSuite() {
       });
     },
     { iterations: 200, warmupIterations: 50 },
+  );
+
+  // 8. outcome-ledger open + SelfAuditVerifier + closeDone hot path
+  const verifier = new SelfAuditVerifier();
+  let lIdx = 0;
+  bench.add(
+    "outcomeLedger.verifyAndClose",
+    () => {
+      lIdx += 1;
+      const ledger = new OutcomeLedger({ nowMs: () => 10_000 });
+      ledger.openTask({
+        taskId: `t-${lIdx}`,
+        ownerId: "owner:1",
+        requestText: "Check build and deploy status",
+      });
+      return verifier.verifyAndCloseInLedger(ledger, {
+        taskId: `t-${lIdx}`,
+        originalRequest: "Check build and deploy status",
+        requiredDeliverables: ["build", "deploy"],
+        proposedResult: "Build green and deploy healthy",
+        claims: [
+          {
+            claimId: "c1",
+            statement: "Build green",
+            tag: "source-says",
+            isCurrentFact: true,
+            sourceUrl: "https://ci.example/run/1",
+          },
+        ],
+        evidence: [{ kind: "test_output", summary: "vitest: all green" }],
+      });
+    },
+    { iterations: 120, warmupIterations: 30 },
   );
 
   return bench.run();

@@ -28,6 +28,10 @@
     "ownerPolicy.evaluate.20_rules": {
       "maxMeanMs": 0.05,
       "maxP95Ms": 0.15
+    },
+    "outcomeLedger.verifyAndClose": {
+      "maxMeanMs": 0.15,
+      "maxP95Ms": 0.4
     }
   }
 }
