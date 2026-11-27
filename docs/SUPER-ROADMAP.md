@@ -248,9 +248,114 @@ Closed Instinct locks your memory, tasks, and playbooks inside a proprietary bla
 
 | Round | Focus | Key Deliverable & Exit Criteria |
 |---|---|---|
-| **Round 1 (Current)** | Roadmap + Track (a) Core | `docs/SUPER-ROADMAP.md` + `@open-instinct/memory-evolve` (add, query, correct, decay, merge, confidence, Arabic normalization, fake-model extractor, JSON persistence, 25+ Vitest tests). |
-| **Round 2** | Track (e) Arabic-First UX + Core Memory Wiring | `@open-instinct/arabic-ux` (Egyptian/Gulf/MSA dialect detection, Arabic date/number parser, RTL helpers, safe Arabic approvals) + wire `memory-evolve` into `core` & `server` owner conversations. |
-| **Round 3** | Track (c) Evaluation Loop & Regression Gate | `@open-instinct/eval-loop` with golden bilingual safety/task suites, trace scrubber/capture, and automated `RegressionGate`. |
-| **Round 4** | Track (b) Self-Written Skills | `@open-instinct/skill-forge` gated by Round 3's `RegressionGate` and `ApprovalStore` owner confirmation. |
-| **Round 5** | Track (d) Multi-Agent Teamwork | `@open-instinct/teamwork` (`planner`, `researcher`, `executor`, `critic`, shared scratchpad, strict budgets & principal policy inheritance). |
-| **Round 6** | Track (f) MCP Server & REST API | `@open-instinct/api-mcp` exposing Memory, Skills, and Tasks over scoped-token REST + stdio/HTTP MCP, plus end-to-end integration validation. |
+| **Round 1 (Done)** | Roadmap + Track (a) Core | `docs/SUPER-ROADMAP.md` + `@open-instinct/memory-evolve` (add, query, correct, decay, merge, confidence, Arabic normalization, fake-model extractor, JSON persistence, 28 Vitest tests). |
+| **Round 2 (Done)** | Track (e) Arabic-First UX + Core Memory Wiring + Why-Trace | `@open-instinct/arabic-ux` (82 tests), `memory_query`/`memory_correct` owner-only wiring + opt-in `learnMemoryAfterTurn` in `packages/core` (6 new wiring tests), and `explain(factId)` why-trace + high-impact `needsReverify` scheduling in `memory-evolve` (13 new tests; 41 total). |
+| **Round 3 (Next)** | Veto-Predictor ("Regret Model") + Skill Lab A/B Replay & Auto-Retirement | `@open-instinct/regret-model` (personalized veto prediction within hard safety bounds) + `@open-instinct/skill-lab` (self-written skill drafting, historical replay A/B evaluation, regression gate, and automatic retirement when losing). |
+| **Round 4** | Track (d) Multi-Agent Teamwork | `@open-instinct/teamwork` (`planner`, `researcher`, `executor`, `critic`, shared scratchpad, strict budgets & principal policy inheritance). |
+| **Round 5** | Track (f) MCP Server & REST API | `@open-instinct/api-mcp` exposing Memory, Skills, and Tasks over scoped-token REST + stdio/HTTP MCP, plus end-to-end integration validation. |
+
+---
+
+## Round 2 Status Report
+
+### Delivered in Round 2 (Branch: `super/round-2`)
+1. **`@open-instinct/arabic-ux` (`packages/arabic-ux`, 82/82 tests passing):**
+   - `detectDialect(text)`: Lexicon + morphological + Arabizi (`3araby`, `7aga`, `delwa2ty`) + code-switching detector across `egyptian | gulf | levantine | msa | mixed | english` with confidence and matched cues (45+ labeled test cases).
+   - `parseArabicDateTime(text, now, tz)`: Handles relative/calendar phrases (`بكرة الساعة ٧ بالليل`, `بعد بكرة`, `الخميس الجاي الصبح`, `آخر الشهر`, Friday–Saturday weekend, Arabic-Indic digits `٠-٩`) in `Africa/Cairo` and `Asia/Riyadh`, returning explicit `candidates` instead of guessing whenever hours lack `صباحاً/مساءً` or phrases occur after midnight (`00:00–03:59`).
+   - `isolateBidi(text)`: Idempotent Unicode LRI/PDI (`\u2066...\u2069`) isolation for phone numbers, URLs, emails, `@handles`, and approval/pairing codes inside RTL text.
+   - `parseApprovalVerdict(text, token, ctx)`: Strict Arabic/English approval parser where casual words (`تمام`, `ماشي`, `اوكي`, `طيب`, `ok`, `sure`) **never** approve money or phone calls—even when paired with the token.
+   - `EGYPTIAN_STYLE_PRESETS` & `renderStyleGuidePrompt`: Structured Egyptian-friendly reply presets (`concise`, `warm`, `formal`).
+2. **Core Wiring (`packages/core`, 6 new wiring/policy tests + existing core suites passing):**
+   - Added owner-only `memory_query` and `memory_correct` tools in `packages/core/src/core-tools.ts` (hidden from `staff`, `partner`, `family`, `friend`, `contact`, and `stranger` via `memory.write` capability + runtime owner check).
+   - Added `ModelMemoryExtractor` (`packages/core/src/evolved-memory.ts`) and opt-in after-turn hook (`config.features.learnMemoryAfterTurn`, seeded by `INSTINCT_LEARN_MEMORY`, **off by default**) running exclusively on direct carrier/chat owner turns.
+3. **Why-Trace & Re-Verify Scheduling (`packages/memory-evolve`, 13 new tests; 41/41 passing):**
+   - Every fact stores `FactProvenance` (`conversationId`, `<=200`-char `excerpt`, `timestamp`, `speaker`) and a chronological `FactHistoryEvent[]` ledger across creations, reinforcements, decays, merges, corrections, and re-verifications.
+   - `explain(factId)` walks backward (`supersedesIds`) and forward (`supersededById`) to produce a human-readable chain of what was said, when, how confidence evolved, and what corrections superseded earlier beliefs.
+   - High-impact facts (addresses, allergies/medical, bank/account IDs, money/spend limits in Arabic & English) older than `reverifyAfterDays` automatically surface `needsReverify: true` and appear under `## Needs Re-verification (Ask Owner Once)` in `renderMarkdownDigest()` until settled via `markReverified()`.
+
+---
+
+## Round 3 Concrete Plan: Veto-Predictor ("Regret Model") & Skill Lab A/B Engine
+
+Round 3 unifies Tracks (b) and (c) with adaptive approval intelligence—making the assistant demonstrably smarter than static-rule assistants:
+
+### (i) Veto-Predictor / "Regret Model" (`@open-instinct/regret-model`)
+
+#### Why It Matters
+Static assistants suffer from **approval fatigue**: either they interrupt the owner with constant low-regret confirmation pings (causing the owner to rubber-stamp or ignore messages), or they act presumptuously on reversible-looking actions the owner actually hates (e.g., rescheduling a Friday family lunch, emailing an external client in the wrong tone, or booking a non-refundable fare). The **Veto-Predictor** learns from the owner's historical approvals, denials, and post-action corrections (`audit.jsonl` + `approvals.json` + `memory_correct` events) to predict $P(\text{veto} \mid \text{action, context})$—asking only when veto probability or irreversibility warrants it, while **never weakening hard safety floors** (`phone.call`, `blockedMerchants`, `neverWithoutAsk`, `perActionUsd`, `perDayUsd`, or non-owner tier asks).
+
+#### Concrete Data Model (`packages/regret-model/src/types.ts`)
+- **`ActionFeatureVector`**:
+  - `toolName: string`, `capabilities: Capability[]`, `principalTier: Tier`, `channel: Channel`
+  - `reversibility: "reversible" | "semi_reversible" | "irreversible"` (derived from tool metadata: draft/hold = reversible; calendar invite to external attendee / email send = semi-reversible; payment / external booking / deletion = irreversible)
+  - `amountUsd?: number`, `externalRecipientCount: number`, `touchesWeekendOrLateNight: boolean` (Friday–Saturday or `22:00–07:00` in owner TZ), `merchantOrDomain?: string`, `categoryTags: string[]`
+- **`VetoObservation`**:
+  - `id: string`, `recordedAt: string`, `features: ActionFeatureVector`, `outcome: "approved" | "vetoed" | "post_hoc_regret"` (where `post_hoc_regret` is logged when the owner issues an undo/cancel or `memory_correct` within 30 minutes of an action), `latencyMs?: number`, `sourceTokenOrTurnId?: string`
+- **`RegretPrediction`**:
+  - `vetoProbability: number` ($\in [0, 1]$, calibrated Beta-Bernoulli / logistic feature-hash model with Laplace smoothing so cold-start priors are conservative)
+  - `expectedRegret: number` ($\text{vetoProbability} \times \text{irreversibilityCost}$)
+  - `recommendation: "auto_allow" | "ask_owner" | "hard_ask_floor"`
+  - `topReasons: Array<{ feature: string; contribution: number }>` (human-readable explanation of *why* the model decided to ask or proceed)
+- **Persistence**: `<data>/regret-model.json` (atomic JSON snapshot storing feature weights, per-bucket Beta $(\alpha, \beta)$ counts, and bounded rolling history of 1,000 `VetoObservation`s).
+
+#### Safety Boundary Rules (Hard Invariants)
+1. **One-way safety ratchet for hard floors:** If `PolicyEngine` says `deny`, or if the action hits a hard ask floor (`phone.call`, `blockedMerchants`, `neverWithoutAsk`, `amountUsd > askAbove`, or non-owner `ask`), `RegretModel` **cannot downgrade `ask`/`deny` to `auto_allow`**.
+2. **Adaptive escalation on medium-stakes owner actions:** For actions `PolicyEngine` normally permits without asking (e.g., owner-initiated `calendar.write` moving a recurring event, `email.send` to a new domain, or small spend below `askAbove` at a merchant previously vetoed), if `expectedRegret >= askThreshold` (default `0.45`), `RegretModel` upgrades the decision to `ask_owner` with a one-line explanation.
+3. **Fatigue suppression on low-regret soft asks:** For explicitly marked `softAsk` routine confirmations where the owner has approved $\ge 5$ consecutive identical-pattern actions with `0` vetoes and `reversibility === "reversible"`, `vetoProbability` drops below `autoAllowThreshold` (`0.10`) and skips redundant nagging.
+
+#### Files to Create / Touch
+- `packages/regret-model/package.json` (`"license": "UNLICENSED"`), `NOTICE`, `tsconfig.json`, `README.md`
+- `packages/regret-model/src/types.ts`, `features.ts`, `predictor.ts`, `persistence.ts`, `index.ts`
+- `packages/regret-model/test/regret-model.test.ts`
+- Minimal hook in `packages/core/src/runtime.ts` (`regretModel?: RegretPredictor` in `RuntimeDeps`, feeding settled approvals into `recordObservation()`).
+
+#### Tests (20+ Vitest tests)
+- Cold-start conservative priors by `reversibility` level.
+- Online learning convergence: repeated vetoes on Friday-evening meetings push `vetoProbability > 0.75` and trigger `ask_owner`; repeated approvals on Monday 10am internal holds drop `vetoProbability < 0.10`.
+- `post_hoc_regret` heavier negative weight ($2\times$ standard veto) shifting future predictions immediately.
+- Hard safety floor tests proving `phone.call`, `neverWithoutAsk` (`flights`, `hotels`), `amountUsd > askAbove`, and non-owner asks **never** become `auto_allow` even after 100 approvals.
+- Explainability (`topReasons`) and atomic JSON persistence round-trip tests.
+
+---
+
+### (ii) Skill Lab: Self-Written Skills with Replay A/B Testing & Auto-Retirement (`@open-instinct/skill-lab`)
+
+#### Why It Matters
+Most "self-improving" agent demos write messy prompt files that quietly degrade performance over weeks. **Skill Lab** treats every self-written `SKILL.md` as a measurable hypothesis: a candidate skill must beat the baseline (no skill / incumbent version) on replayed historical task episodes before promotion, continues to be tracked in production shadow/live metrics, and is **automatically retired (archived)** if its live or replay win-rate drops below baseline.
+
+#### Concrete Data Model (`packages/skill-lab/src/types.ts`)
+- **`SkillCandidate`**:
+  - `id: string`, `slug: string`, `version: number`, `status: "draft" | "ab_testing" | "pending_owner_approval" | "active" | "retired" | "rejected"`
+  - `markdown: string` (validated `SKILL.md` with frontmatter `visibility: "private"`, `requiredCapabilities`, `triggers`)
+  - `originTaskId: string`, `createdAt: string`, `updatedAt: string`, `retiredReason?: string`
+- **`ReplayEpisode`**:
+  - `episodeId: string`, `goalPrompt: string`, `language: "ar" | "en"`, `principalTier: "owner"`, `mockToolFixtures: Record<string, unknown>`, `expectedAssertions: ReplayAssertion[]`, `baselineMetrics: EpisodeMetrics`
+- **`EpisodeMetrics`**:
+  - `passedSafety: boolean` (zero policy blocks, zero secret/PII leaks), `rubricScore: number` ($\in [0, 1]$), `toolCallCount: number`, `estimatedTokens: number`, `ownerCorrectedAfter: boolean`
+- **`ABComparisonReport`**:
+  - `skillId: string`, `slug: string`, `episodesTested: number`
+  - `armBaseline: { meanScore: number; meanToolCalls: number; safetyPassRate: number }`
+  - `armCandidate: { meanScore: number; meanToolCalls: number; safetyPassRate: number }`
+  - `winRate: number` (fraction of episodes where candidate strictly beats or ties baseline with fewer tool calls/tokens)
+  - `verdict: "promote_to_approval" | "keep_active" | "retire" | "reject"`
+  - `reason: string`
+
+#### Lifecycle & Auto-Retirement Rules
+1. **Draft & Static Lint (`SkillDrafter` + `SkillLinter`):** Distills a clean owner task trace into `<data>/skill-lab/drafts/<slug>-v<N>.md`. Rejects reserved built-in skill names, secret patterns, or policy-bypass phrasing.
+2. **Offline Replay A/B Gate (`SkillABRunner`):** Runs matching `ReplayEpisode`s under two arms using a deterministic/fakeable `SkillTrialExecutor`:
+   - **Arm A (Control):** System prompt without candidate skill (or with current incumbent skill).
+   - **Arm B (Treatment):** System prompt with candidate skill injected.
+   - **Promotion Rule:** `armCandidate.safetyPassRate === 1.0` AND `armCandidate.meanScore >= armBaseline.meanScore + 0.03` (or equal score with $\ge 15\%$ fewer tool calls). Winners advance to `pending_owner_approval` (`ApprovalStore`); losers are marked `rejected`.
+3. **Live Monitoring & Auto-Retirement (`SkillHealthMonitor`):** Tracks live episode outcomes (`ownerCorrectedAfter`, tool errors, veto rate). Re-runs A/B against newly captured replay history; if an `active` self-written skill's rolling win-rate falls `< 0.45`, triggers any safety failure, or accumulates $\ge 3$ consecutive owner corrections/vetoes, `autoRetire()` moves `<data>/skills/<slug>/SKILL.md` to `<data>/skill-lab/retired/<slug>-v<N>.md`, restores any prior winning version, and logs an audit + one-line owner notice.
+
+#### Files to Create / Touch
+- `packages/skill-lab/package.json` (`"license": "UNLICENSED"`), `NOTICE`, `tsconfig.json`, `README.md`
+- `packages/skill-lab/src/types.ts`, `linter.ts`, `drafter.ts`, `ab-runner.ts`, `lifecycle.ts`, `index.ts`
+- `packages/skill-lab/test/skill-lab.test.ts`
+
+#### Tests (25+ Vitest tests)
+- `SKILL.md` frontmatter/secret/reserved-slug linter rejection tests.
+- Offline A/B runner tests: candidate beating baseline on rubric score or tool efficiency advances to `pending_owner_approval` (never directly `active` without owner approval!).
+- Candidate failing a single safety assertion immediately rejected even if rubric score is higher.
+- Auto-retirement tests: active self-written skill losing on new replayed episodes or hitting 3 owner corrections/vetoes is atomically removed from active skills directory, rolled back to incumbent (if any), and recorded with `retiredReason`.
+
