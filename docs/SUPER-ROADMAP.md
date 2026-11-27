@@ -264,11 +264,19 @@ On Node v20.20.2, 341 scoped tests across 15 packages and all 30 fixture budget 
 
 `node tools/check-bench.mjs` passed all 42 metrics, including new 111-span tree-build and checksummed-replay budgets. Other scoped Round 10 results include `perf` 16/16, `outcome-ledger` 25/25, `super-cli` 6/6 and `http-adapters` 9/9. No full-suite rerun, live provider, browser service, deployment, push, or remote was used. Remaining evidence gaps are a supported Node >=22.19.0 run, real browser/accessibility checks, target-filesystem and clean-machine recovery/export rehearsal, and live integrations only after separate owner approval.
 
+## Round 11 Status — local-only vendor review
+
+### Item 1 — bounded audit redaction (Apache-2.0)
+
+Reviewed OpenMausBot at `95f3c9f1628ce72b8b83373af7bfa46400f1c187`; its root Apache-2.0 `LICENSE` and `NOTICE` are preserved with the selected files. The new `@open-instinct/audit-redaction` leaf adapts credential-shaped text masking and generic sensitive-field classification. `@open-instinct/tool-runtime` applies the bounded projection to audit records and thrown error text while leaving tool arguments and successful outputs unchanged. This closes new audit finding A17; it does not create a secret vault or change the autonomous owner-policy defaults. Nothing under `enterprise/` was read or copied; no product name or mascot is used in the product API or UI. See the [Round 11 vendor log](./VENDORING.md) and root [third-party notices](../THIRD_PARTY_NOTICES.md).
+
+**Focused evidence:** `@open-instinct/audit-redaction` 6/6 tests/build; `@open-instinct/tool-runtime` 29/29 tests/build; architecture unit tests 7/7; architecture CLI 33 packages, 202 source files and 189 workspace edges; all 43 benchmark budgets passed. The new audit-redaction fixture mean/p95 was 0.1266/0.1637 ms (0.75/2.0 ms budgets). These checks ran on Node 20.20.2, below the required Node >=22.19.0; they do not replace the supported-runtime gate. Tests use placeholder values only. No payments, live providers, full-suite rerun, push or deployment.
+
 ---
 
 ## Prior Art and Ideas
 
-All packages in this repository are authored from scratch in clean TypeScript (**zero code copied** from external projects). Strictly copyleft/GPL or unclear-license voice/SIP stacks (`OHF-Voice/piper1-gpl`, `pjsip/pjproject`, `asterisk/asterisk`, `signalwire/freeswitch`) are **explicitly excluded** and never depended upon or copied. The Round 9 research synthesis records 15 GitHub API license/star snapshots and the ideas taken or declined in [RESEARCH-ROUND-9.md](RESEARCH-ROUND-9.md); `NOASSERTION` and `null` are preserved verbatim rather than guessed.
+Most first-party packages in this repository are authored in clean TypeScript without external code. Round 11 adds one documented Apache-2.0 adaptation in `@open-instinct/audit-redaction`; its exact source files, commit, license and changes are recorded in [`docs/VENDORING.md`](./VENDORING.md), `third_party/`, and root [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md). Strictly copyleft/GPL or unclear-license voice/SIP stacks (`OHF-Voice/piper1-gpl`, `pjsip/pjproject`, `asterisk/asterisk`, `signalwire/freeswitch`) remain **explicitly excluded** and are never depended upon or copied. The Round 9 research synthesis records 15 GitHub API license/star snapshots and the ideas taken or declined in [RESEARCH-ROUND-9.md](RESEARCH-ROUND-9.md); `NOASSERTION` and `null` are preserved verbatim rather than guessed.
 
 | Project | Repository URL | License | Ideas & Architectural Patterns Adapted |
 | :--- | :--- | :--- | :--- |
@@ -278,7 +286,7 @@ All packages in this repository are authored from scratch in clean TypeScript (*
 | **LangGraph.js** | `https://github.com/langchain-ai/langgraphjs` | MIT | Serializable step checkpoints (`OrchestraCheckpoint`), deterministic resume, typed shared state channels (`TypedScratchpad`), and parallel fan-out/join reducers. |
 | **OpenAI Agents JS** | `https://github.com/openai/openai-agents-js` | MIT | First-class agent handoffs, parallel input/output tripwire guardrails racing alongside model generation, and hierarchical tracing spans. |
 | **CrewAI** | `https://github.com/crewAIInc/crewAI` | MIT | Declarative role-based agent decomposition (`planner`, `researcher`, `executor`, `critic`) with explicit tool and delegation boundaries. |
-| **OpenMausBot** | `https://github.com/milind-soni/OpenMausBot` | Apache-2.0 | Fast lightweight decision-model task routing with deterministic lead-agent fallback (`TaskRouter.decideWithModel`) and structured token-bound allow/deny permission brokering (`PermissionBroker`). |
+| **OpenMausBot** | `https://github.com/milind-soni/OpenMausBot` | Apache-2.0 | Earlier rounds considered task routing and token-bound permission brokering as architectural ideas. Round 11's only code adaptation is bounded credential redaction from `shared/redact.ts` and generic field-name classification from `server/redact.ts`; see the vendoring log. |
 | **Playwright MCP** | `https://github.com/microsoft/playwright-mcp` | Apache-2.0 | Accessibility-snapshot tree representation with compact element refs (`@e1`, `@e2`) instead of brittle raw CSS/XPath selectors or pixel screenshots in `BrowserPort`. |
 | **Stagehand** | `https://github.com/browserbase/stagehand` | MIT | Deterministic action caching by semantic key and automatic self-healing re-snapshot recovery when DOM mutations invalidate element refs (`MockBrowserAdapter`). |
 | **Browser Use** | `https://github.com/browser-use/browser-use` | MIT | Indexed interactive element extraction and compact stateful observation loops for agentic web navigation. |
@@ -306,7 +314,7 @@ All packages in this repository are authored from scratch in clean TypeScript (*
 | **LiteLLM** | `https://github.com/BerriAI/litellm` | NOASSERTION / not verified for reuse | **Ideas only:** usage and cost accounting; no dependency or copied code. |
 | **MCP servers** | `https://github.com/modelcontextprotocol/servers` | NOASSERTION / not verified for reuse | **Ideas only:** local tool metadata discovery; no dependency or copied code. |
 
-License labels for the added references are Round 4b attribution notes, not clearance for reuse; recheck the license at an exact revision before adopting any code. No code was copied and none of these projects were added as dependencies.
+License labels for the older references are Round 4b attribution notes, not clearance for reuse; recheck the license at an exact revision before adopting code. Round 11's only source-code adaptation is the OpenMausBot redaction component documented above; none of the other listed projects were added as dependencies.
 
 Round 5 adapter ideas only: [OpenAI Node SDK](https://github.com/openai/openai-node) (Apache-2.0; streaming transport shape) and [Temporal](https://github.com/temporalio/temporal) (MIT; bounded retries and durable wake semantics). No copied code or new external runtime dependencies.
 Round 6 plugin ideas only: [Goose recipes](https://github.com/block/goose) (Apache-2.0) and [OpenAI Agents JS](https://github.com/openai/openai-agents-js) (MIT). No code copied; no additional runtime dependency on either project.
