@@ -72,6 +72,10 @@
     "regretModel.calibrate.500_rows": {
       "maxMeanMs": 0.5,
       "maxP95Ms": 1.5
+    },
+    "webConsole.refresh.20_agents": {
+      "maxMeanMs": 1,
+      "maxP95Ms": 3
     }
   }
 }

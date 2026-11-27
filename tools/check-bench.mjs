@@ -33,7 +33,7 @@ import { calibrateReplay, RegretVetoPredictor } from "../packages/regret-model/d
 import { SkillLab } from "../packages/skill-lab/dist/index.js";
 
 import { createCatalog, MockCatalogTransport, PLACEHOLDER_BEARER } from "../packages/api-mcp/dist/index.js";
-import { renderConsole } from "../packages/web-console/dist/index.js";
+import { ApiConsolePort, renderConsole } from "../packages/web-console/dist/index.js";
 
 import { parseChatStream } from "../packages/http-adapters/dist/index.js";
 
@@ -244,6 +244,13 @@ export async function runCoreBenchSuite() {
   const agents = Array.from({ length: 20 }, (_, i) => ({ id: `worker-${i}`, state: "waiting", parentId: "lead" }));
   const view = { chat: [], agents, timeline: [], memory: [], approvals: [], permissions: [] };
   bench.add("webConsole.render.20_agents", () => renderConsole(view));
+
+  const snapshotTransport = new MockCatalogTransport(createCatalog([], PLACEHOLDER_BEARER, { snapshot: () => view }));
+  const consolePort = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async (url, opts) => {
+    const reply = snapshotTransport.request({ method: "GET", path: url, authorization: opts.headers.authorization });
+    return Response.json(reply.body, { status: reply.status });
+  } });
+  bench.add("webConsole.refresh.20_agents", () => consolePort.refresh());
 
   const packet = 'data: {"choices":[{"delta":{"content":"draft"}}]}\n\n';
   const sse = packet.repeat(24) + 'data: {"usage":{"prompt_tokens":10,"completion_tokens":24}}\n\ndata: [DONE]\n\n';

@@ -1,5 +1,5 @@
-# Web console skeleton
+# Web console
 
-`mountConsole(root, port)` renders into a browser element and subscribes to state changes; it returns an unmount callback. Supply a `MockConsolePort` for local fixtures. Chat, agent relationships and statuses, the run timeline, expandable memory explanations, and approval and permission actions all use the injected port. English is the default locale; Spanish is a second UI locale. No browser requests, server startup, heavy dependencies, or real approvals are included.
+`mountConsole(root, port)` renders and subscribes to state changes; it returns an unmount callback. `MockConsolePort` supports local fixture actions. `ApiConsolePort` polls the authenticated `/console/state` endpoint for chat, agent relationships, the live run timeline, memory why-traces, approvals and permissions. That endpoint is read-only: the live UI hides send, approve, reject, and revoke controls. It does not store bearer tokens or follow redirects.
 
-Component tests check rendered markup and the fixture subscription/action flow; they do not launch a browser.
+In a browser, serve the shell on the same origin as the API (the API does not package or serve the browser assets). Use the default relative endpoint and provide the bearer at mount time. `loopbackOrigin` is available for Node integration and tests and accepts an exact `http://127.0.0.1[:port]` origin. No CORS is enabled. English is the default locale; Spanish is also available. Tests cover rendered components, fixture actions, payload validation, and polling against an ephemeral loopback server, not browser interactions.

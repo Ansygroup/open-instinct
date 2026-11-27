@@ -162,6 +162,7 @@ export interface OwnerPolicyAuditEntry {
     | "settings.initialized"
     | "settings.updated"
     | "verification.task_override"
+    | "api.network_exposure"
     | "tool_override.set"
     | "tool_override.cleared"
     | "action_override.set"
@@ -517,6 +518,14 @@ export class OwnerPolicyStore {
           : "Default owner policy is autonomous allow",
     };
   }
+
+  #apiNetworkExposure = false;
+  public setApiNetworkExposure(enabled: boolean, actor = "owner"): void {
+    if (typeof enabled !== "boolean") throw new Error("Expected a boolean network exposure setting");
+    this.appendAudit(actor, "api.network_exposure", "Changed API network exposure", { enabled });
+    this.#apiNetworkExposure = enabled;
+  }
+  public allowsApiNetworkExposure(): boolean { return this.#apiNetworkExposure; }
 
   readonly #verificationWaivers = new Set<string>();
 

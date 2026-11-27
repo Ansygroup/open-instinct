@@ -1,13 +1,7 @@
 // Copyright (c) the project owner
 export type Locale = "en" | "es";
-export interface ConsoleState {
-  readonly chat: readonly { speaker: string; text: string }[];
-  readonly agents: readonly { id: string; state: string; parentId?: string }[];
-  readonly timeline: readonly { at: string; event: string }[];
-  readonly memory: readonly { note: string; why: string }[];
-  readonly approvals: readonly { id: string; label: string }[];
-  readonly permissions: readonly { id: string; label: string }[];
-}
+import type { ConsoleSnapshot } from "@open-instinct/api-mcp";
+export type ConsoleState = ConsoleSnapshot & { readonly readOnly?: boolean };
 export type ConsoleAction = { kind: "chat"; text: string } |
   { kind: "approve" | "reject" | "revoke"; id: string };
 export interface ConsolePort {
@@ -26,7 +20,7 @@ const rows = <T>(data: readonly T[], row: (item: T) => string) => `<ul>${data.ma
 export function renderChat(state: ConsoleState, locale: Locale) {
   const t = copy[locale];
   return section(t.chat, rows(state.chat, m => `<strong>${html(m.speaker)}</strong>: ${html(m.text)}`) +
-    `<form data-chat><label>${t.chat} <input name="message" required maxlength="4000"></label><button>${t.send}</button></form>`);
+    (state.readOnly ? "" : `<form data-chat><label>${t.chat} <input name="message" required maxlength="4000"></label><button>${t.send}</button></form>`));
 }
 export function renderAgentGraph(state: ConsoleState, locale: Locale) {
   return section(copy[locale].agents, rows(state.agents, a =>
@@ -41,7 +35,7 @@ export function renderMemory(state: ConsoleState, locale: Locale) {
 export function renderInbox(state: ConsoleState, locale: Locale) {
   const t = copy[locale];
   const button = (kind: "approve" | "reject" | "revoke", id: string) =>
-    ` <button type="button" data-action="${kind}" data-id="${html(id)}">${t[kind]}</button>`;
+    state.readOnly ? "" : ` <button type="button" data-action="${kind}" data-id="${html(id)}">${t[kind]}</button>`;
   return section(t.approvals, rows(state.approvals, a => html(a.label) + button("approve", a.id) + button("reject", a.id))) +
     section(t.permissions, rows(state.permissions, p => html(p.label) + button("revoke", p.id)));
 }
@@ -122,3 +116,5 @@ export class MockConsolePort implements ConsolePort {
     else this.publish({ ...state, approvals: state.approvals.filter(a => a.id !== action.id) });
   }
 }
+
+export * from "./api-port.js";
