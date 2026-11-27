@@ -23,7 +23,8 @@
     "lint": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "@open-instinct/tool-catalog": "workspace:*"
+    "@open-instinct/tool-catalog": "workspace:*",
+    "@open-instinct/finance-fixtures": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
