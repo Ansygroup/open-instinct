@@ -5,3 +5,12 @@ it("builds all workspace package exports before running the aggregate test suite
   const root = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { scripts: Record<string, string> };
   expect(root.scripts.test).toBe('node tools/ensure-workspace-build.mjs && node tools/run-workspace-tests.mjs');
 });
+
+it("bounds aggregate package concurrency, Vitest workers, heap, and package duration", () => {
+  const runner = readFileSync(new URL("../../../tools/run-workspace-tests.mjs", import.meta.url), "utf8");
+  expect(runner).toContain('boundedIntegerEnv("OI_TEST_CONCURRENCY", 1, 1, 2)');
+  expect(runner).toContain('boundedIntegerEnv("OI_TEST_PACKAGE_TIMEOUT_MS", 180_000, 10_000, 600_000)');
+  expect(runner).toContain('boundedIntegerEnv("OI_TEST_MAX_OLD_SPACE_MB", 768, 512, 4_096)');
+  expect(runner).toContain('"--maxWorkers=1"');
+  expect(runner).toContain('`--outputFile=${reportFile}`');
+});
