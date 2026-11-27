@@ -57,18 +57,29 @@ export class JsonlOutcomeJournal implements OutcomeJournal {
     catch (error) { if ((error as NodeJS.ErrnoException).code === "EEXIST") throw new Error("Journal writer lock is held"); throw error; }
     try { return operation(); } finally { rmdirSync(this.#lock); }
   }
+  #readSnapshot(name: string, segmentCount: number): { through: number; rows: JournalRow[] } {
+    const through = Number(name.slice(9, 21));
+    const decoded = this.#decode(readFileSync(join(this.directory, name), "utf8"));
+    const snapshot = JSON.parse(decoded) as { through: number; rows: unknown[] };
+    if (!Number.isSafeInteger(through) || through < 1 || snapshot.through !== through || through > segmentCount || !Array.isArray(snapshot.rows)) {
+      throw new Error("Invalid journal snapshot boundary");
+    }
+    return { through, rows: snapshot.rows.map(row => this.#validate(row)) };
+  }
   *replay(options: { full?: boolean } = {}): Iterable<JournalRow> {
     const names = readdirSync(this.directory);
     const files = this.#validatedFiles(names);
+    const checkpoints = names.filter(name => /^snapshot-\d{12}\.json$/.test(name)).sort();
     let after = 0;
-    if (!options.full) {
-      const checkpoint = names.filter(name => /^snapshot-\d{12}\.json$/.test(name)).sort().at(-1);
+    if (options.full) {
+      // Full verification also checks snapshots that normal replay can skip in favor of a newer checkpoint.
+      for (const checkpoint of checkpoints) this.#readSnapshot(checkpoint, files.length);
+    } else {
+      const checkpoint = checkpoints.at(-1);
       if (checkpoint) {
-        after = Number(checkpoint.slice(9, 21));
-        const decoded = this.#decode(readFileSync(join(this.directory, checkpoint), "utf8"));
-        const snapshot = JSON.parse(decoded) as { through: number; rows: unknown[] };
-        if (snapshot.through !== after || after > files.length || !Array.isArray(snapshot.rows)) throw new Error("Invalid journal snapshot boundary");
-        for (const row of snapshot.rows) yield this.#validate(row);
+        const snapshot = this.#readSnapshot(checkpoint, files.length);
+        after = snapshot.through;
+        yield* snapshot.rows;
       }
     }
     // Segment names are validated above; normalize the common prefix once.

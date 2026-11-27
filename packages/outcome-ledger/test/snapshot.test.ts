@@ -36,6 +36,22 @@ it("restores settings, scoped expiry, revoke, overrides and waivers from snapsho
   } finally { rmSync(dir, { force: true, recursive: true }); }
 });
 
+it("full replay checksums every snapshot, including prefixes skipped by the latest checkpoint", () => {
+  const dir = mkdtempSync(join(tmpdir(), "all-snap-checksums-"));
+  try {
+    const journal = new JsonlOutcomeJournal(dir);
+    const ledger = new OutcomeLedger({ journal });
+    const task = ledger.openTask({ ownerId: "owner", requestText: "checksum fixture" }).task;
+    journal.writeSnapshot();
+    ledger.addEvidence(task.taskId, { kind: "test_output", summary: "tail" });
+    journal.writeSnapshot();
+    const first = join(dir, "snapshot-000000000001.json");
+    writeFileSync(first, readFileSync(first, "utf8").replace("checksum fixture", "tampered fixture"));
+    expect(() => [...journal.replay()]).not.toThrow();
+    expect(() => [...journal.replay({ full: true })]).toThrow(/snapshot digest mismatch/);
+  } finally { rmSync(dir, { force: true, recursive: true }); }
+});
+
 it("detects valid-JSON tampering in both the snapshot and checksummed tail", () => {
   const dir = mkdtempSync(join(tmpdir(), "damage-snap-"));
   try {
@@ -52,6 +68,6 @@ it("detects valid-JSON tampering in both the snapshot and checksummed tail", () 
     const snapshot = join(dir, "snapshot-000000000001.json");
     writeFileSync(snapshot, readFileSync(snapshot, "utf8").replace("original", "tampered"));
     expect(() => [...journal.replay()]).toThrow(/snapshot digest/);
-    expect([...journal.replay({ full: true })]).toHaveLength(2);
+    expect(() => [...journal.replay({ full: true })]).toThrow(/snapshot digest/);
   } finally { rmSync(dir, { force: true, recursive: true }); }
 });
