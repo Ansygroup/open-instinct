@@ -1,6 +1,6 @@
 // Copyright (c) the project owner
 export type Locale = "en" | "es" | "ar";
-import type { ConsoleLedgerItem, ConsoleSnapshot, ConsoleTraceSpan } from "@open-instinct/api-mcp";
+import type { ConsoleApprovalItem, ConsoleAuditItem, ConsoleLedgerItem, ConsoleReportItem, ConsoleSnapshot, ConsoleTaskAgentItem, ConsoleTodoItem, ConsoleTraceSpan, ConsoleWakeItem } from "@open-instinct/api-mcp";
 export type ConsoleTraceNode = ConsoleTraceSpan;
 export type { ConsoleFinanceSummary, ConsoleSkillSummary } from "@open-instinct/api-mcp";
 export type ConsoleState = ConsoleSnapshot & { readonly readOnly?: boolean; readonly ownerActions?: boolean; readonly connection?: "connecting" | "current" | "unavailable" };
@@ -12,11 +12,12 @@ export interface ConsolePort {
   dispatch(action: ConsoleAction): void | Promise<void>;
 }
 const copy = {
-  en: { chat: "Chat", agents: "Live agent graph", timeline: "Run timeline", trace: "Replayable run trace", noSpans: "No span records to show.", truncatedTrace: "Trace display capped for safety.", memory: "Memory why-trace", approvals: "Approvals", permissions: "Permissions", ledger: "Outcome ledger", evidence: "Evidence", result: "Result", blocker: "Blocker or failure", nextAction: "Recommended next action", noLedger: "No outcome records to show.", states: { open: "Open", in_progress: "In progress", done: "Done", blocked: "Blocked", failed: "Failed" }, send: "Send", approve: "Approve", reject: "Reject", revoke: "Revoke", locale: "Language", error: "Action did not complete.", empty: "No records to show.", noApprovals: "No pending approvals.", readOnly: "Read-only view. Connect with an owner token to act.", connecting: "Connecting to the fixture API…", current: "Fixture API connected.", unavailable: "Could not refresh the fixture API. Check the connection and catalog token. Any displayed data may be stale." },
-  es: { chat: "Conversación", agents: "Grafo de agentes en vivo", timeline: "Cronología", trace: "Traza de ejecución reproducible", noSpans: "No hay registros de intervalos.", truncatedTrace: "La vista de la traza se limitó por seguridad.", memory: "Razón del recuerdo", approvals: "Aprobaciones", permissions: "Permisos", ledger: "Registro de resultados", evidence: "Evidencia", result: "Resultado", blocker: "Bloqueo o error", nextAction: "Siguiente paso recomendado", noLedger: "No hay resultados registrados.", states: { open: "Abierta", in_progress: "En curso", done: "Completada", blocked: "Bloqueada", failed: "Fallida" }, send: "Enviar", approve: "Aprobar", reject: "Rechazar", revoke: "Revocar", locale: "Idioma", error: "No se completó la acción.", empty: "No hay registros.", noApprovals: "No hay aprobaciones pendientes.", readOnly: "Vista de solo lectura. Conéctate con un token de propietario para actuar.", connecting: "Conectando con la API de prueba…", current: "API de prueba conectada.", unavailable: "No se pudo actualizar la API de prueba. Comprueba la conexión y el token. Los datos mostrados pueden estar desactualizados." },
-  ar: { chat: "المحادثة", agents: "مخطط الوكلاء المباشر", timeline: "الجدول الزمني للتشغيل", trace: "أثر التشغيل القابل لإعادة العرض", noSpans: "لا توجد سجلات للأجزاء.", truncatedTrace: "تم تحديد عرض الأثر لأسباب تتعلق بالسلامة.", memory: "أسباب الذاكرة", approvals: "الموافقات", permissions: "الأذونات", ledger: "سجل النتائج", evidence: "الأدلة", result: "النتيجة", blocker: "العائق أو الإخفاق", nextAction: "الخطوة التالية المقترحة", noLedger: "لا توجد نتائج مسجلة.", states: { open: "مفتوحة", in_progress: "قيد التنفيذ", done: "مكتملة", blocked: "متوقفة", failed: "فاشلة" }, send: "إرسال", approve: "موافقة", reject: "رفض", revoke: "إلغاء", locale: "اللغة", error: "لم يكتمل الإجراء.", empty: "لا توجد سجلات.", noApprovals: "لا توجد موافقات معلقة.", readOnly: "عرض للقراءة فقط. اتصل برمز المالك لاتخاذ إجراء.", connecting: "جارٍ الاتصال بواجهة الاختبار…", current: "واجهة الاختبار متصلة.", unavailable: "تعذر تحديث واجهة الاختبار. تحقق من الاتصال ورمز الفهرس. قد تكون البيانات المعروضة قديمة." },
+  en: { chat: "Chat", agents: "Live agent graph", timeline: "Run timeline", trace: "Replayable run trace", noSpans: "No span records to show.", truncatedTrace: "Trace display capped for safety.", memory: "Memory why-trace", approvals: "Approvals", permissions: "Permissions", ledger: "Outcome ledger", todos: "Todos", taskAgents: "Task agents", reports: "Reports", wakes: "Wakes", audit: "Audit", noTodos: "No todos to show.", noReports: "No reports to show.", noWakes: "No wakes to show.", noAudit: "No audit events to show.", parent: "Parent", parentOnly: "Reports only to main; cannot spawn agents.", scope: "Task scope", condition: "Verifiable condition", recipient: "Recipient", exactWords: "Exact words", exactData: "Exact shared data", amount: "Amount (minor units)", evidence: "Evidence", result: "Result", blocker: "Blocker or failure", nextAction: "Recommended next action", noLedger: "No outcome records to show.", states: { open: "Open", in_progress: "In progress", done: "Done", blocked: "Blocked", failed: "Failed" }, send: "Send", approve: "Approve", reject: "Reject", revoke: "Revoke", locale: "Language", error: "Action did not complete.", empty: "No records to show.", noApprovals: "No pending approvals.", readOnly: "Read-only view. Connect with an owner token to act.", connecting: "Connecting to the fixture API…", current: "Fixture API connected.", unavailable: "Could not refresh the fixture API. Check the connection and catalog token. Any displayed data may be stale." },
+  es: { chat: "Conversación", agents: "Grafo de agentes en vivo", timeline: "Cronología", trace: "Traza de ejecución reproducible", noSpans: "No hay registros de intervalos.", truncatedTrace: "La vista de la traza se limitó por seguridad.", memory: "Razón del recuerdo", approvals: "Aprobaciones", permissions: "Permisos", ledger: "Registro de resultados", todos: "Tareas pendientes", taskAgents: "Agentes de tareas", reports: "Informes", wakes: "Avisos programados", audit: "Auditoría", noTodos: "No hay tareas pendientes.", noReports: "No hay informes.", noWakes: "No hay avisos programados.", noAudit: "No hay eventos de auditoría.", parent: "Agente principal", parentOnly: "Solo informa al agente principal; no puede crear agentes.", scope: "Alcance de la tarea", condition: "Condición verificable", recipient: "Destinatario", exactWords: "Texto exacto", exactData: "Datos exactos compartidos", amount: "Importe en unidades menores", evidence: "Evidencia", result: "Resultado", blocker: "Bloqueo o error", nextAction: "Siguiente paso recomendado", noLedger: "No hay resultados registrados.", states: { open: "Abierta", in_progress: "En curso", done: "Completada", blocked: "Bloqueada", failed: "Fallida" }, send: "Enviar", approve: "Aprobar", reject: "Rechazar", revoke: "Revocar", locale: "Idioma", error: "No se completó la acción.", empty: "No hay registros.", noApprovals: "No hay aprobaciones pendientes.", readOnly: "Vista de solo lectura. Conéctate con un token de propietario para actuar.", connecting: "Conectando con la API de prueba…", current: "API de prueba conectada.", unavailable: "No se pudo actualizar la API de prueba. Comprueba la conexión y el token. Los datos mostrados pueden estar desactualizados." },
+  ar: { chat: "المحادثة", agents: "مخطط الوكلاء المباشر", timeline: "الجدول الزمني للتشغيل", trace: "أثر التشغيل القابل لإعادة العرض", noSpans: "لا توجد سجلات للأجزاء.", truncatedTrace: "تم تحديد عرض الأثر لأسباب تتعلق بالسلامة.", memory: "أسباب الذاكرة", approvals: "الموافقات", permissions: "الأذونات", ledger: "سجل النتائج", todos: "المهام", taskAgents: "وكلاء المهام", reports: "التقارير", wakes: "التنبيهات المجدولة", audit: "سجل التدقيق", noTodos: "لا توجد مهام.", noReports: "لا توجد تقارير.", noWakes: "لا توجد تنبيهات مجدولة.", noAudit: "لا توجد أحداث تدقيق.", parent: "المساعد الرئيسي", parentOnly: "يرفع تقاريره إلى المساعد الرئيسي فقط ولا ينشئ وكلاء آخرين.", scope: "نطاق المهمة", condition: "شرط قابل للتحقق", recipient: "المستلم", exactWords: "النص الحرفي", exactData: "البيانات المشتركة حرفياً", amount: "المبلغ بالوحدات الصغرى", evidence: "الأدلة", result: "النتيجة", blocker: "العائق أو الإخفاق", nextAction: "الخطوة التالية المقترحة", noLedger: "لا توجد نتائج مسجلة.", states: { open: "مفتوحة", in_progress: "قيد التنفيذ", done: "مكتملة", blocked: "متوقفة", failed: "فاشلة" }, send: "إرسال", approve: "موافقة", reject: "رفض", revoke: "إلغاء", locale: "اللغة", error: "لم يكتمل الإجراء.", empty: "لا توجد سجلات.", noApprovals: "لا توجد موافقات معلقة.", readOnly: "عرض للقراءة فقط. اتصل برمز المالك لاتخاذ إجراء.", connecting: "جارٍ الاتصال بواجهة الاختبار…", current: "واجهة الاختبار متصلة.", unavailable: "تعذر تحديث واجهة الاختبار. تحقق من الاتصال ورمز الفهرس. قد تكون البيانات المعروضة قديمة." },
 } as const;
 const html = (value: string) => value.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const isoTime = (value: number) => Number.isSafeInteger(value) && value >= 0 && value <= 8_640_000_000_000_000 ? new Date(value).toISOString() : "";
 const section = (name: string, body: string, inbox = false) => `<section aria-label="${html(name)}"><h2${inbox ? ' data-inbox-heading tabindex="-1"' : ""}>${html(name)}</h2>${body}</section>`;
 const rows = <T>(data: readonly T[], row: (item: T) => string, empty: string) => data.length ? `<ul>${data.map(item => `<li>${row(item)}</li>`).join("")}</ul>` : `<p>${empty}</p>`;
 
@@ -28,6 +29,31 @@ export function renderChat(state: ConsoleState, locale: Locale) {
 export function renderAgentGraph(state: ConsoleState, locale: Locale) {
   return section(copy[locale].agents, rows(state.agents, a =>
     `${a.parentId ? `<bdi>${html(a.parentId)}</bdi> → ` : ""}<bdi><strong>${html(a.id)}</strong></bdi> (<bdi>${html(a.state)}</bdi>)`, copy[locale].empty));
+}
+export function renderTodos(state: ConsoleState, locale: Locale) {
+  const t = copy[locale];
+  return section(t.todos, rows(state.todos ?? [], (todo: ConsoleTodoItem) =>
+    `<article><h3><bdi>${html(todo.title)}</bdi></h3><p><bdi>${html(todo.id)}</bdi> · <bdi>${html(t.states[todo.state])}</bdi></p>${todo.updatedAtMs === undefined ? "" : `<time datetime="${isoTime(todo.updatedAtMs)}"><bdi>${isoTime(todo.updatedAtMs)}</bdi></time>`}</article>`, t.noTodos));
+}
+export function renderTaskAgents(state: ConsoleState, locale: Locale) {
+  const t = copy[locale];
+  return section(t.taskAgents, rows(state.taskAgents ?? [], (agent: ConsoleTaskAgentItem) =>
+    `<article><h3><bdi>${html(agent.id)}</bdi> · <bdi>${html(agent.state)}</bdi></h3><p>${t.parent}: <bdi>${html(agent.parentId)}</bdi> → <bdi>${html(agent.todoId)}</bdi></p><p>${t.scope}: <bdi>${html(agent.scope)}</bdi></p><p>${html(t.parentOnly)}</p></article>`, t.empty));
+}
+export function renderReports(state: ConsoleState, locale: Locale) {
+  const t = copy[locale];
+  return section(t.reports, rows(state.reports ?? [], (report: ConsoleReportItem) =>
+    `<article><h3><bdi>${html(report.id)}</bdi></h3><p><bdi>${html(report.summary)}</bdi></p><p><bdi>${html(report.agentId)}</bdi> → <bdi>${html(report.todoId)}</bdi></p>${rows(report.evidence, evidence => `<bdi>${html(evidence.kind)}</bdi>: <bdi>${html(evidence.summary)}</bdi>`, t.empty)}</article>`, t.noReports));
+}
+export function renderWakes(state: ConsoleState, locale: Locale) {
+  const t = copy[locale];
+  return section(t.wakes, rows(state.wakes ?? [], (wake: ConsoleWakeItem) =>
+    `<article><h3><bdi>${html(wake.id)}</bdi> · <bdi>${html(wake.status)}</bdi></h3><p><bdi>${html(wake.kind)}</bdi> · <bdi>${html(wake.purpose)}</bdi></p>${wake.nextAtMs === undefined ? "" : `<time datetime="${isoTime(wake.nextAtMs)}"><bdi>${isoTime(wake.nextAtMs)}</bdi></time>`}<p>${t.condition}: <bdi>${html(wake.conditionSummary)}</bdi></p></article>`, t.noWakes));
+}
+export function renderAudit(state: ConsoleState, locale: Locale) {
+  const t = copy[locale];
+  return section(t.audit, state.audit?.length ? `<ol>${state.audit.map((event: ConsoleAuditItem) =>
+    `<li><article><h3><bdi>${event.seq}</bdi> · <bdi>${html(event.type)}</bdi></h3><time datetime="${isoTime(event.atMs)}"><bdi>${isoTime(event.atMs)}</bdi></time><p><bdi>${html(event.hash)}</bdi></p>${event.details ? `<pre><bdi dir="auto">${html(event.details)}</bdi></pre>` : ""}</article></li>`).join("")}</ol>` : `<p>${t.noAudit}</p>`);
 }
 export function renderTimeline(state: ConsoleState, locale: Locale) {
   return section(copy[locale].timeline, state.timeline.length ? `<ol>${state.timeline.map(e => `<li><time><bdi>${html(e.at)}</bdi></time> <bdi>${html(e.event)}</bdi></li>`).join("")}</ol>` : `<p>${copy[locale].empty}</p>`);
@@ -62,9 +88,22 @@ export function renderInbox(state: ConsoleState, locale: Locale) {
     return ` <button type="button" dir="auto" data-action="${kind}" data-id="${html(id)}" data-target-type="${type === "skill" ? "skill" : "approval"}" aria-label="${html(`${verb}: ${label}`)}">${verb}</button>`;
   };
   const hint = state.readOnly && !state.ownerActions ? `<p>${t.readOnly}</p>` : "";
-  return section(t.approvals, hint + rows(state.approvals, a => `<bdi>${html(a.label)}</bdi>` + button("approve", a.id, a.label, a.targetType) + button("reject", a.id, a.label, a.targetType), t.noApprovals), true) +
+  const approvalRow = (approval: ConsoleApprovalItem) => {
+    const action = approval.exactAction;
+    const exact = action ? `<dl><dt>${t.recipient}</dt><dd><bdi>${html(action.recipient)}</bdi></dd>${action.kind === "owner_message"
+      ? `<dt>${t.exactWords}</dt><dd><bdi>${html(action.exactWords)}</bdi></dd>`
+      : action.kind === "data_share"
+        ? `<dt>${t.exactData}</dt><dd><bdi>${html(action.exactData)}</bdi></dd>`
+        : `<dt>${t.amount}</dt><dd><bdi>${action.amountMinor} ${html(action.currency)}</bdi></dd>`}</dl>` : "";
+    const controls = approval.status === undefined || approval.status === "pending"
+      ? button("approve", approval.id, approval.label, approval.targetType) + button("reject", approval.id, approval.label, approval.targetType)
+      : "";
+    return `<article><bdi>${html(approval.label)}</bdi>${approval.status ? ` · <bdi>${html(approval.status)}</bdi>` : ""}${exact}${controls}</article>`;
+  };
+  return section(t.approvals, hint + rows(state.approvals, approvalRow, t.noApprovals), true) +
     section(t.permissions, rows(state.permissions, p => `<bdi>${html(p.label)}</bdi>` + button("revoke", p.id, p.label), t.empty));
 }
+export { toConsoleAssistantSnapshot } from "./assistant-snapshot.js";
 export { renderTracePanel } from "./trace-panel.js";
 import { renderTracePanel } from "./trace-panel.js";
 export { renderFinancePanel } from "./finance-panel.js";
@@ -75,8 +114,8 @@ export function renderConsole(state: ConsoleState, locale: Locale = "en", action
   const t = copy[locale];
   return `<div lang="${locale}" dir="${locale === "ar" ? "rtl" : "ltr"}" class="console-panels"><label>${t.locale} <select data-locale><option value="en"${locale === "en" ? " selected" : ""}>English</option><option value="es"${locale === "es" ? " selected" : ""}>Español</option><option value="ar"${locale === "ar" ? " selected" : ""}>العربية</option></select></label>` +
     `<p role="status" data-connection>${state.connection ? t[state.connection] : ""}</p><p role="status" data-status>${actionFailed ? t.error : ""}</p>` +
-    (state.connection === "connecting" || (state.connection === "unavailable" && !state.chat.length && !state.agents.length && !state.timeline.length && !state.memory.length && !state.approvals.length && !state.permissions.length && !state.ledger?.length && !state.traceTree?.length && !state.finance && state.skills === undefined)
-      ? "" : renderInbox(state, locale) + renderLedger(state, locale) + renderTimeline(state, locale) + renderTracePanel(state, locale) + renderSkillsFinancePanel(state, locale) + renderAgentGraph(state, locale) + renderChat(state, locale) + renderMemory(state, locale)) + "</div>";
+    (state.connection === "connecting" || (state.connection === "unavailable" && !state.chat.length && !state.agents.length && !state.timeline.length && !state.memory.length && !state.approvals.length && !state.permissions.length && !state.todos?.length && !state.taskAgents?.length && !state.reports?.length && !state.wakes?.length && !state.audit?.length && !state.ledger?.length && !state.traceTree?.length && !state.finance && state.skills === undefined)
+      ? "" : renderInbox(state, locale) + renderTodos(state, locale) + renderTaskAgents(state, locale) + renderReports(state, locale) + renderWakes(state, locale) + renderAudit(state, locale) + renderLedger(state, locale) + renderTimeline(state, locale) + renderTracePanel(state, locale) + renderSkillsFinancePanel(state, locale) + renderAgentGraph(state, locale) + renderChat(state, locale) + renderMemory(state, locale)) + "</div>";
 }
 
 /** Mounting needs an explicit port; no fetch, WebSocket, or credential handling. */

@@ -99,13 +99,67 @@ export function toConsoleFinanceSummary(fixtureId: string, result: EventDrivenBa
     historicalCVaR: result.metrics.historicalCVaR, riskGatesPassed: result.riskGate.passed, positions: Object.freeze(positions) });
 }
 
+export type ConsoleApprovalStatus = "pending" | "approved" | "rejected" | "expired" | "executed";
+export type ConsoleExactAction =
+  | { readonly kind: "owner_message"; readonly recipient: string; readonly exactWords: string }
+  | { readonly kind: "data_share"; readonly recipient: string; readonly exactData: string }
+  | { readonly kind: "money"; readonly recipient: string; readonly amountMinor: number; readonly currency: string };
+export interface ConsoleApprovalItem {
+  readonly id: string;
+  readonly label: string;
+  readonly targetType?: "approval" | "skill";
+  readonly status?: ConsoleApprovalStatus;
+  readonly exactAction?: ConsoleExactAction;
+}
+export interface ConsoleTodoItem {
+  readonly id: string;
+  readonly title: string;
+  readonly state: ConsoleLedgerTaskState;
+  readonly updatedAtMs?: number;
+}
+export interface ConsoleTaskAgentItem {
+  readonly id: string;
+  readonly todoId: string;
+  readonly parentId: "main";
+  readonly reportRecipient: "main";
+  readonly scope: string;
+  readonly state: "active" | "reported" | "cancelled";
+  readonly canSpawnAgents: false;
+}
+export interface ConsoleReportItem {
+  readonly id: string;
+  readonly todoId: string;
+  readonly agentId: string;
+  readonly summary: string;
+  readonly evidence: readonly ConsoleLedgerEvidence[];
+}
+export interface ConsoleWakeItem {
+  readonly id: string;
+  readonly kind: "once" | "interval" | "cron";
+  readonly purpose: "scheduled" | "follow_up" | "watcher";
+  readonly status: "scheduled" | "completed" | "cancelled";
+  readonly nextAtMs?: number;
+  readonly conditionSummary: string;
+}
+export interface ConsoleAuditItem {
+  readonly seq: number;
+  readonly atMs: number;
+  readonly type: string;
+  readonly hash: string;
+  readonly details?: string;
+}
 export interface ConsoleSnapshot {
   readonly chat: readonly { speaker: string; text: string }[];
   readonly agents: readonly { id: string; state: string; parentId?: string }[];
   readonly timeline: readonly { at: string; event: string }[];
   readonly memory: readonly { note: string; why: string }[];
-  readonly approvals: readonly { id: string; label: string; targetType?: "approval" | "skill" }[];
+  readonly approvals: readonly ConsoleApprovalItem[];
   readonly permissions: readonly { id: string; label: string }[];
+  readonly todos?: readonly ConsoleTodoItem[];
+  readonly taskAgents?: readonly ConsoleTaskAgentItem[];
+  readonly reports?: readonly ConsoleReportItem[];
+  readonly wakes?: readonly ConsoleWakeItem[];
+  readonly audit?: readonly ConsoleAuditItem[];
   readonly ledger?: readonly ConsoleLedgerItem[];
   readonly traceTree?: readonly ConsoleTraceSpan[];
   /** Optional offline synthetic-finance summary; it is not a live account or broker view. */

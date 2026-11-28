@@ -485,6 +485,25 @@ importers:
         specifier: ^3.2.4
         version: 3.2.7(@types/node@22.20.5)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.0)
 
+  packages/personal-assistant:
+    dependencies:
+      '@open-instinct/memory-evolve':
+        specifier: workspace:*
+        version: link:../memory-evolve
+      '@open-instinct/owner-policy':
+        specifier: workspace:*
+        version: link:../owner-policy
+    devDependencies:
+      '@types/node':
+        specifier: ^22.15.0
+        version: 22.20.5
+      typescript:
+        specifier: ^5.8.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.2.4
+        version: 3.2.7(@types/node@22.20.5)(jiti@2.7.0)(tsx@4.23.15)(yaml@2.9.0)
+
   packages/payments:
     dependencies:
       '@open-instinct/core':
@@ -741,6 +760,9 @@ importers:
       '@open-instinct/flows':
         specifier: workspace:*
         version: link:../flows
+      '@open-instinct/personal-assistant':
+        specifier: workspace:*
+        version: link:../personal-assistant
     devDependencies:
       '@open-instinct/outcome-ledger':
         specifier: workspace:*

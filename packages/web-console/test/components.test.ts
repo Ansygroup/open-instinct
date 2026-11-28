@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { type ConsoleState, MockConsolePort, renderAgentGraph, renderChat, renderConsole, renderFinancePanel, renderInbox, renderMemory, renderTimeline, renderTracePanel } from "../src/index.js";
+import { type ConsoleState, MockConsolePort, renderAgentGraph, renderAudit, renderChat, renderConsole, renderFinancePanel, renderInbox, renderMemory, renderReports, renderTaskAgents, renderTimeline, renderTodos, renderTracePanel, renderWakes } from "../src/index.js";
 
 const fixture: ConsoleState = {
   chat: [{ speaker: "Owner", text: "<img src=x>" }], agents: [{ id: "worker", parentId: "lead", state: "waiting" }],
@@ -108,6 +108,34 @@ it("isolates mixed-direction text in every owner-visible user-content panel", ()
   expect(renderMemory(rtl, "en")).toContain("<bdi>تفضيل</bdi></summary><bdi>Use English dates</bdi>");
   expect(rendered).toContain("<bdi>مراجعة draft</bdi>");
   expect(rendered).toContain("<bdi>صلاحية read</bdi>");
+});
+
+it("renders Round 18 fixture views with exact approval shapes in LTR and RTL", () => {
+  const rich: ConsoleState = {
+    ...fixture,
+    approvals: [{ id: "approval-1", label: "Vendor update", status: "pending", exactAction: { kind: "owner_message", recipient: "vendor@example.test", exactWords: "Hello <vendor>" } }],
+    todos: [{ id: "todo-1", title: "Prepare update", state: "in_progress", updatedAtMs: 1_000 }],
+    taskAgents: [{ id: "child-1", todoId: "todo-1", parentId: "main", reportRecipient: "main", scope: "Draft only", state: "active", canSpawnAgents: false }],
+    reports: [{ id: "report-1", todoId: "todo-1", agentId: "child-1", summary: "Draft ready", evidence: [{ kind: "test_output", summary: "Fake-only check passed" }] }],
+    wakes: [{ id: "wake-1", kind: "once", purpose: "follow_up", status: "scheduled", nextAtMs: 2_000, conditionSummary: "todo-1 must be done" }],
+    audit: [{ seq: 1, atMs: 1_000, type: "todo.created", hash: "a".repeat(64), details: "fixture record" }],
+  };
+  const ltr = renderConsole(rich, "en");
+  expect(ltr).toContain('lang="en" dir="ltr"');
+  for (const label of ["Todos", "Task agents", "Reports", "Wakes", "Audit", "Approvals"]) expect(ltr).toContain(label);
+  expect(ltr).toContain("vendor@example.test");
+  expect(ltr).toContain("Hello &lt;vendor&gt;");
+  expect(ltr).toContain("cannot spawn agents");
+  expect(ltr).toContain("Fake-only check passed");
+  const rtl = renderConsole(rich, "ar");
+  expect(rtl).toContain('lang="ar" dir="rtl"');
+  for (const label of ["المهام", "وكلاء المهام", "التقارير", "التنبيهات المجدولة", "سجل التدقيق"]) expect(rtl).toContain(label);
+  expect(rtl).toContain("النص الحرفي");
+  expect(renderTodos(rich, "ar")).toContain("Prepare update");
+  expect(renderTaskAgents(rich, "ar")).toContain("Draft only");
+  expect(renderReports(rich, "ar")).toContain("Draft ready");
+  expect(renderWakes(rich, "ar")).toContain("todo-1 must be done");
+  expect(renderAudit(rich, "ar")).toContain("fixture record");
 });
 
 it("distinguishes connecting, truly empty and stale snapshots without stale decision controls", () => {
