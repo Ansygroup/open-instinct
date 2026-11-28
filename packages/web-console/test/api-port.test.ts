@@ -79,6 +79,27 @@ it("validates a bounded synthetic finance summary and rejects account-shaped add
   expect(unlistedFixture.snapshot().finance).toBeUndefined();
 });
 
+it("validates the read-only data-only skill projection and rejects executable or account-shaped fields", async () => {
+  const skills = [{ id: "ab-test-design", version: "1.0.0", title: "Synthetic A/B Experiment Plan", summary: "Fictional metadata only.",
+    repository: "Trystan-SA/product-engineer-skills", license: "MIT", mode: "data-only-fixture" }];
+  const port = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async () => Response.json({ ...fixture, skills }) });
+  await port.refresh();
+  expect(port.snapshot().skills).toEqual(skills);
+  expect(renderConsole(port.snapshot(), "ar")).toContain("أمثلة مهارات تجريبية");
+  expect(renderConsole(port.snapshot(), "ar")).toContain("ab-test-design@1.0.0");
+
+  for (const invalidSkills of [
+    [{ ...skills[0], mode: "executable" }],
+    [{ ...skills[0], accountId: "must-not-be-projected" }],
+    [skills[0], skills[0]],
+    Array.from({ length: 101 }, (_, index) => ({ ...skills[0], id: `skill-${index}` })),
+  ]) {
+    const invalid = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async () => Response.json({ ...fixture, skills: invalidSkills }) });
+    await expect(invalid.refresh()).rejects.toThrow(/Invalid console snapshot/);
+    expect(invalid.snapshot().skills).toBeUndefined();
+  }
+});
+
 it("rejects malformed fixture payloads without replacing the last snapshot", async () => {
   const port = new ApiConsolePort({ bearer: PLACEHOLDER_BEARER, fetch: async () => Response.json({ ...fixture, timeline: [null] }) });
   await expect(port.refresh()).rejects.toThrow(/Invalid console snapshot/);

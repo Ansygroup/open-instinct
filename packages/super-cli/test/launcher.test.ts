@@ -40,13 +40,17 @@ it("serves packaged assets, snapshots and actual fixture skill promotion only on
     expect(html).toContain('id="flows" tabindex="-1"');
     expect(html).not.toContain(PLACEHOLDER_OWNER_TOKEN);
     expect((await fetch(`${base}/assets/console.js`)).headers.get("content-type")).toContain("javascript");
-    for (const asset of ["flows-editor.js", "trace-panel.js", "flows.js"]) {
+    for (const asset of ["finance-panel.js", "skills-finance-panel.js", "flows-editor.js", "trace-panel.js", "flows.js"]) {
       expect((await fetch(`${base}/assets/${asset}`)).headers.get("content-type")).toContain("javascript");
     }
     expect(await (await fetch(`${base}/console.css`)).text()).toContain("min-block-size:44px");
     const authorization = `Bearer ${PLACEHOLDER_BEARER}`;
     const view = () => fetch(`${base}/console/state`, { headers: { authorization } }).then(x => x.json());
-    const initial = await view() as { approvals: { targetType: string; id: string }[]; ledger: { taskId: string; evidence: { kind: string }[]; ownerId?: string }[]; traceTree: { spanId: string }[] };
+    const initial = await view() as { approvals: { targetType: string; id: string }[]; ledger: { taskId: string; evidence: { kind: string }[]; ownerId?: string }[];
+      traceTree: { spanId: string }[]; skills: { id: string; mode: string }[]; finance: { provenance: string; unit: string; fixtureId: string } };
+    expect(initial.skills).toHaveLength(8);
+    expect(initial.skills[0]).toMatchObject({ id: "ab-test-design", mode: "data-only-fixture" });
+    expect(initial.finance).toMatchObject({ provenance: "synthetic-fixture", unit: "synthetic-unit", fixtureId: "ohlcv-trend-pullback" });
     expect(initial.ledger.some(item => item.taskId === "fixture-skill-review" && item.evidence.some(evidence => evidence.kind === "test_output"))).toBe(true);
     expect(initial.ledger.some(item => item.ownerId)).toBe(false);
     expect(initial.traceTree[0]?.spanId).toBe("fixture-run");

@@ -1,5 +1,5 @@
 // Copyright (c) the project owner
-import type { ConsoleFinanceSummary, ConsoleLedgerItem } from "@open-instinct/api-mcp";
+import type { ConsoleFinanceSummary, ConsoleLedgerItem, ConsoleSkillSummary } from "@open-instinct/api-mcp";
 import type { ConsoleAction, ConsolePort, ConsoleState, ConsoleTraceNode } from "./index.js";
 
 type Observer = (state: ConsoleState) => void;
@@ -126,6 +126,27 @@ function parseFinanceSummary(value: unknown): ConsoleFinanceSummary | undefined 
     ...(historicalVaR === undefined ? {} : { historicalVaR }), ...(historicalCVaR === undefined ? {} : { historicalCVaR }),
     ...(row.riskGatesPassed === undefined ? {} : { riskGatesPassed: row.riskGatesPassed as boolean }), ...(positions === undefined ? {} : { positions }) });
 }
+const SKILL_FIELDS = new Set(["id", "version", "title", "summary", "repository", "license", "mode"]);
+function parseSkills(value: unknown): readonly ConsoleSkillSummary[] | undefined {
+  if (value === undefined) return undefined;
+  if (!Array.isArray(value) || value.length > 100) throw new Error("Invalid console snapshot");
+  const ids = new Set<string>();
+  return Object.freeze(value.map(raw => {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error("Invalid console snapshot");
+    const row = raw as Record<string, unknown>;
+    if (Object.keys(row).length !== SKILL_FIELDS.size || Object.keys(row).some(key => !SKILL_FIELDS.has(key)) ||
+        typeof row.id !== "string" || !/^[a-z][a-z0-9-]{1,63}$/.test(row.id) || ids.has(row.id) ||
+        typeof row.version !== "string" || !/^(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})\.(0|[1-9]\d{0,8})$/.test(row.version) ||
+        !traceString(row.title, 120) || !traceString(row.summary, 280) ||
+        typeof row.repository !== "string" || row.repository.length > 100 || !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(row.repository) ||
+        (row.license !== "MIT" && row.license !== "Apache-2.0") || row.mode !== "data-only-fixture") {
+      throw new Error("Invalid console snapshot");
+    }
+    ids.add(row.id);
+    return Object.freeze({ id: row.id, version: row.version, title: row.title, summary: row.summary, repository: row.repository,
+      license: row.license as ConsoleSkillSummary["license"], mode: "data-only-fixture" as const });
+  }));
+}
 function parseSnapshot(value: unknown): ConsoleState {
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Invalid console snapshot");
   const snapshot = value as Record<string, unknown>;
@@ -138,8 +159,9 @@ function parseSnapshot(value: unknown): ConsoleState {
   const ledger = parseLedger(snapshot.ledger);
   const traceTree = parseTraceTree(snapshot.traceTree);
   const finance = parseFinanceSummary(snapshot.finance);
+  const skills = parseSkills(snapshot.skills);
   return { ...(value as ConsoleState), ...(ledger === undefined ? {} : { ledger }), ...(traceTree === undefined ? {} : { traceTree }),
-    ...(finance === undefined ? {} : { finance }), readOnly: true };
+    ...(finance === undefined ? {} : { finance }), ...(skills === undefined ? {} : { skills }), readOnly: true };
 }
 
 /** Read-only live snapshot port. Prefer same-origin URLs in browser; no auth token is persisted. */

@@ -651,6 +651,9 @@ importers:
       '@open-instinct/eval-harness':
         specifier: workspace:*
         version: link:../eval-harness
+      '@open-instinct/finance-fixtures':
+        specifier: workspace:*
+        version: link:../finance-fixtures
       '@open-instinct/flows':
         specifier: workspace:*
         version: link:../flows
@@ -660,6 +663,9 @@ importers:
       '@open-instinct/owner-policy':
         specifier: workspace:*
         version: link:../owner-policy
+      '@open-instinct/plugin-skills':
+        specifier: workspace:*
+        version: link:../plugin-skills
       '@open-instinct/skill-lab':
         specifier: workspace:*
         version: link:../skill-lab

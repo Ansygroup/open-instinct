@@ -6,13 +6,15 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
-import { createCatalog, listenLoopback, OwnerDecisionService, PLACEHOLDER_BEARER, type CatalogResponse } from "@open-instinct/api-mcp";
+import { createCatalog, listenLoopback, OwnerDecisionService, PLACEHOLDER_BEARER, toConsoleFinanceSummary, type CatalogResponse } from "@open-instinct/api-mcp";
+import { getFinanceFixture, runSmaCrossoverBacktest } from "@open-instinct/finance-fixtures";
 import { OrchestraEventLog } from "@open-instinct/agent-orchestra";
 import { Checkers, evaluateSuite } from "@open-instinct/eval-harness";
 import { normalizeFlow, type FlowDefinition } from "@open-instinct/flows";
 import { AUTONOMOUS_OWNER_POLICY_DEFAULTS, OwnerPolicyStore, type OwnerPolicyAuditEntry, type OwnerPolicyPatch } from "@open-instinct/owner-policy";
 import { JsonlOutcomeJournal, OutcomeLedger, type JournalRow } from "@open-instinct/outcome-ledger";
 import { SkillLab } from "@open-instinct/skill-lab";
+import { listRound17SkillIndex } from "@open-instinct/plugin-skills";
 
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 const ownerId = "local-owner";
@@ -93,6 +95,13 @@ export function startFixtureServer({ directory, port, env }: { directory: string
       ledger.addEvidence(reviewId, { kind: "test_output", summary: "Synthetic local fixture only; no provider calls." });
     }
     const lab = new SkillLab(ledger);
+    const skillCatalog = listRound17SkillIndex().map(skill => ({ id: skill.id, version: skill.version, title: skill.title,
+      summary: skill.summary, repository: skill.repository, license: skill.license, mode: "data-only-fixture" as const }));
+    const financeFixture = getFinanceFixture("ohlcv-trend-pullback");
+    if (!financeFixture || financeFixture.kind !== "ohlcv") throw new Error("Missing local synthetic finance fixture");
+    const financeSummary = toConsoleFinanceSummary(financeFixture.id, runSmaCrossoverBacktest({
+      bars: financeFixture.bars, initialCash: 1_000, fastPeriod: 2, slowPeriod: 3, quantity: 1, feeRate: 0.001, slippageBps: 5,
+    }));
     let proposal: string | undefined;
     if (!lab.getSkill(skillId, 1)) {
       const skill = lab.registerDraft({ skillId, version: 1, title: "Fixture Briefing", instructionsMarkdown: "Summarize a supplied fixture.", requiredCapabilities: [], triggerDescription: "A local fixture" });
@@ -127,6 +136,8 @@ export function startFixtureServer({ directory, port, env }: { directory: string
         return { chat: [], agents: [{ id: "fixture-agent", state: "idle" }],
           timeline: [{ at: "Startup", event: "Fixture-only server ready" }, ...summary.recentDecisionTimeline],
           memory: [{ note: "Local fixture", why: "No real providers configured by this launcher" }],
+          skills: skillCatalog,
+          finance: financeSummary,
           approvals: [...(!summary.fixtureApprovalDecided ? [{ id: fixtureApproval, label: "Review mock approval", targetType: "approval" as const }] : []),
             ...(proposal && lab.getSkill(skillId, 1)?.status === "draft" ? [{ id: proposal, label: "Review Fixture Briefing", targetType: "skill" as const }] : [])],
           permissions: [],
@@ -149,6 +160,8 @@ export function startFixtureServer({ directory, port, env }: { directory: string
       ["/bootstrap.js", asset("text/javascript; charset=utf-8", bootstrap([fixtureFlow]), csp)],
       ["/assets/console.js", asset("text/javascript; charset=utf-8", readFileSync(consoleEntry, "utf8"), csp)],
       ["/assets/api-port.js", asset("text/javascript; charset=utf-8", readFileSync(new URL("./api-port.js", consoleEntry), "utf8"), csp)],
+      ["/assets/finance-panel.js", asset("text/javascript; charset=utf-8", readFileSync(new URL("./finance-panel.js", consoleEntry), "utf8"), csp)],
+      ["/assets/skills-finance-panel.js", asset("text/javascript; charset=utf-8", readFileSync(new URL("./skills-finance-panel.js", consoleEntry), "utf8"), csp)],
       ["/assets/trace-panel.js", asset("text/javascript; charset=utf-8", readFileSync(new URL("./trace-panel.js", consoleEntry), "utf8"), csp)],
       ["/assets/flows-editor.js", asset("text/javascript; charset=utf-8", readFileSync(new URL("./flows-editor.js", consoleEntry), "utf8"), csp)],
       ["/assets/flows.js", asset("text/javascript; charset=utf-8", readFileSync(flowEntry, "utf8"), csp)],

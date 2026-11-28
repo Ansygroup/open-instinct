@@ -36,6 +36,8 @@
     "@open-instinct/eval-harness": "workspace:*",
     "@open-instinct/api-mcp": "workspace:*",
     "@open-instinct/flows": "workspace:*",
+    "@open-instinct/finance-fixtures": "workspace:*",
+    "@open-instinct/plugin-skills": "workspace:*",
     "@open-instinct/outcome-ledger": "workspace:*",
     "@open-instinct/owner-policy": "workspace:*",
     "@open-instinct/skill-lab": "workspace:*",

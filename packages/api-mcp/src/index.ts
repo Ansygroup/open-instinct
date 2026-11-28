@@ -61,6 +61,15 @@ export interface ConsoleFinanceSummary {
   readonly riskGatesPassed?: boolean;
   readonly positions?: readonly ConsoleFinancePosition[];
 }
+export interface ConsoleSkillSummary {
+  readonly id: string;
+  readonly version: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly repository: string;
+  readonly license: "MIT" | "Apache-2.0";
+  readonly mode: "data-only-fixture";
+}
 
 /** Project only bounded synthetic result fields into the console's read-only summary shape. */
 export function toConsoleFinanceSummary(fixtureId: string, result: EventDrivenBacktestResult): ConsoleFinanceSummary {
@@ -101,6 +110,8 @@ export interface ConsoleSnapshot {
   readonly traceTree?: readonly ConsoleTraceSpan[];
   /** Optional offline synthetic-finance summary; it is not a live account or broker view. */
   readonly finance?: ConsoleFinanceSummary;
+  /** Optional catalog of inert, data-only skill examples; no skill is executable from this projection. */
+  readonly skills?: readonly ConsoleSkillSummary[];
 }
 export interface CatalogOptions {
   snapshot?: () => ConsoleSnapshot;

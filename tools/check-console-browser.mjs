@@ -49,6 +49,8 @@ try {
   await page.locator('[data-span-id="fixture-run"]').waitFor();
   await page.locator('[data-span-id="fixture-summary"]').waitFor();
   await page.locator("#console [data-connection]").getByText("Fixture API connected.", { exact: true }).waitFor();
+  await page.locator('#console [data-skill-id="ab-test-design"]').waitFor();
+  await page.locator("#console .finance-summary").waitFor();
   const h1Count = await page.locator("h1").count();
   if (h1Count !== 1) throw new Error(`Expected one page-level heading; found ${h1Count}`);
   const ledgerDetails = page.locator('#console details[data-details-key^="ledger:"]');
@@ -117,6 +119,13 @@ try {
       await page.locator("#flows [data-flows-locale]").selectOption(locale);
       await page.locator(`#console .console-panels[dir="${direction}"]`).waitFor();
       await page.locator(`#flows .flows-editor[dir="${direction}"]`).waitFor();
+      if (locale === "ar") {
+        await page.locator("#console .skill-samples").getByRole("heading", { name: "أمثلة مهارات تجريبية", exact: true }).waitFor();
+        await page.locator("#console .finance-summary").getByRole("heading", { name: "ملخص مالي غير متصل", exact: true }).waitFor();
+      } else {
+        await page.locator("#console .skill-samples").getByRole("heading", { name: "Fixture skill samples", exact: true }).waitFor();
+        await page.locator("#console .finance-summary").getByRole("heading", { name: "Offline finance summary", exact: true }).waitFor();
+      }
       if (!await ledgerDetails.evaluate((details) => details.open) || !await memoryDetails.evaluate((details) => details.open)) {
         throw new Error(`Console disclosures did not remain open after ${direction} locale repaint`);
       }
