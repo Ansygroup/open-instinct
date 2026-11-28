@@ -12,6 +12,7 @@ describe("exact external-action grants", () => {
     expect(registry.evaluate({ ...message, recipient: "other@example.test" })).toMatchObject({ matched: false, reason: "no_matching_grant" });
     expect(registry.evaluate({ kind: "data_share", recipient: message.recipient, exactData: message.exactWords })).toMatchObject({ matched: false });
     expect(exactExternalActionHash(message)).not.toBe(exactExternalActionHash({ ...message, exactWords: message.exactWords + " " }));
+    expect(() => exactExternalActionHash({ ...message, extra: "must not be grant-bound implicitly" } as unknown as ExactExternalAction)).toThrow(/unknown fields/);
     now = 150;
     expect(registry.evaluate(message)).toMatchObject({ matched: false, reason: "grant_expired" });
   });

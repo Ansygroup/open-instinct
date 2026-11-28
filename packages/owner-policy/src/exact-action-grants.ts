@@ -32,6 +32,15 @@ const ISO_CURRENCY = /^[A-Z]{3}$/;
 /** Validate and retain the exact owner-facing action shape; no fuzzy prefix matching is allowed. */
 export function normalizeExactExternalAction(input: ExactExternalAction): ExactExternalAction {
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new TypeError("Invalid external action");
+  const prototype = Object.getPrototypeOf(input);
+  if (prototype !== Object.prototype && prototype !== null) throw new TypeError("External action must be plain data");
+  const ownKeys = Reflect.ownKeys(input);
+  const permitted = input.kind === "owner_message" ? ["kind", "recipient", "exactWords"] : input.kind === "data_share" ? ["kind", "recipient", "exactData"] : ["kind", "recipient", "amountMinor", "currency"];
+  if (ownKeys.some(field => typeof field !== "string" || !permitted.includes(field))) throw new TypeError("External action contains unknown fields");
+  for (const field of ownKeys as string[]) {
+    const descriptor = Object.getOwnPropertyDescriptor(input, field);
+    if (!descriptor || !descriptor.enumerable || !("value" in descriptor)) throw new TypeError("External action must contain plain values");
+  }
   const recipient = typeof input.recipient === "string" ? input.recipient.trim() : "";
   if (!recipient || recipient.length > MAX_RECIPIENT || /[\r\n\0]/.test(recipient)) throw new TypeError("Invalid recipient");
   if (input.kind === "owner_message") {
