@@ -22,6 +22,15 @@ export {
 } from "./policy-store.js";
 
 export {
+  ExactActionGrantRegistry,
+  exactExternalActionHash,
+  normalizeExactExternalAction,
+  type ExactActionGrant,
+  type ExactActionGrantDecision,
+  type ExactExternalAction,
+} from "./exact-action-grants.js";
+
+export {
   OwnerPreferenceMemory,
   PeerAssistantTrustRegistry,
   StandingPermissionRegistry,
