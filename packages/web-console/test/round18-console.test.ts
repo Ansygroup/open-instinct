@@ -32,6 +32,7 @@ it("validates bounded Round 18 fixture projections and redacts audit strings", a
     { ...snapshot, taskAgents: [{ ...snapshot.taskAgents[0], parentId: "child-1" }] },
     { ...snapshot, taskAgents: [{ ...snapshot.taskAgents[0], canSpawnAgents: true }] },
     { ...snapshot, approvals: [{ ...snapshot.approvals[0], exactAction: { kind: "owner_message", recipient: "vendor@example.test", exactWords: "Draft", hidden: "unexpected" } }] },
+    { ...snapshot, approvals: [{ ...snapshot.approvals[0], exactAction: { kind: "owner_message", recipient: "vendor@example.test\nattacker", exactWords: "Draft" } }] },
     { ...snapshot, wakes: [{ ...snapshot.wakes[0], conditionSummary: "x".repeat(501) }] },
     { ...snapshot, audit: [{ ...snapshot.audit[0], hash: "not-a-chain-hash" }] },
     { ...snapshot, hiddenServerField: "unexpected" },

@@ -16,6 +16,12 @@ const FINANCE_FIXTURE_IDS = new Set(["ohlcv-trend-pullback", "ohlcv-gap-and-fade
 function traceString(value: unknown, maxLength: number): value is string {
   return typeof value === "string" && value.trim().length > 0 && value.length <= maxLength;
 }
+function actionText(value: unknown, maxLength: number): value is string {
+  return traceString(value, maxLength) && !/\0/.test(value);
+}
+function actionRecipient(value: unknown): value is string {
+  return actionText(value, 320) && !/[\r\n]/.test(value);
+}
 function epochMs(value: unknown): value is number {
   return Number.isSafeInteger(value) && Number(value) >= 0 && Number(value) <= 8_640_000_000_000_000;
 }
@@ -105,10 +111,10 @@ function parseApprovals(value: unknown): readonly ConsoleApprovalItem[] {
     if (row.exactAction !== undefined) {
       if (!row.exactAction || typeof row.exactAction !== "object" || Array.isArray(row.exactAction)) throw new Error("Invalid console snapshot");
       const action = row.exactAction as Record<string, unknown>;
-      if (typeof action.recipient !== "string" || !traceString(action.recipient, 320)) throw new Error("Invalid console snapshot");
-      if (action.kind === "owner_message" && Object.keys(action).every(key => ["kind", "recipient", "exactWords"].includes(key)) && traceString(action.exactWords, 8_000)) {
+      if (!actionRecipient(action.recipient)) throw new Error("Invalid console snapshot");
+      if (action.kind === "owner_message" && Object.keys(action).every(key => ["kind", "recipient", "exactWords"].includes(key)) && actionText(action.exactWords, 8_000)) {
         exactAction = Object.freeze({ kind: "owner_message", recipient: action.recipient, exactWords: action.exactWords });
-      } else if (action.kind === "data_share" && Object.keys(action).every(key => ["kind", "recipient", "exactData"].includes(key)) && traceString(action.exactData, 32_000)) {
+      } else if (action.kind === "data_share" && Object.keys(action).every(key => ["kind", "recipient", "exactData"].includes(key)) && actionText(action.exactData, 32_000)) {
         exactAction = Object.freeze({ kind: "data_share", recipient: action.recipient, exactData: action.exactData });
       } else if (action.kind === "money" && Object.keys(action).every(key => ["kind", "recipient", "amountMinor", "currency"].includes(key)) &&
           Number.isSafeInteger(action.amountMinor) && Number(action.amountMinor) > 0 && Number(action.amountMinor) <= 10_000_000_000 &&
