@@ -20,6 +20,20 @@ export interface LoadedSkillPlugin {
   readonly tests: readonly PluginFixture[];
   readonly contentHash: string;
 }
+export interface Round17SkillIndexEntry {
+  readonly id: string;
+  readonly version: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly repository: string;
+  readonly commit: string;
+  readonly sourcePath: string;
+  readonly sourceSha256: string;
+  readonly license: "MIT" | "Apache-2.0";
+  readonly retainedPath: string;
+  readonly licenseFile: string;
+  readonly samplePath: string;
+}
 const skillId = /^[a-z][a-z0-9-]{1,63}$/;
 const fixtureKey = /^fixture\.[a-z][a-z0-9.-]{1,80}$/;
 const fieldKey = /^[a-z][a-z0-9_]{0,30}$/;
@@ -73,6 +87,40 @@ function read(dir: string, basename: string) {
     if (body.byteLength > MAX_FILE) throw new Error(`Oversized ${basename}`);
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(body);
   } finally { closeSync(fd); }
+}
+
+/** Read the pinned Round 17 data-only sample index bundled with this package. */
+export function listRound17SkillIndex(): readonly Round17SkillIndexEntry[] {
+  const bytes = readFileSync(new URL("../samples/round-17-index.json", import.meta.url));
+  if (bytes.byteLength > 64 * 1024) throw new Error("Oversized Round 17 skill index");
+  const root = record(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)), "Round 17 skill index");
+  if (root.format !== "oi-plugin-skill-fixture-index-v1" || root.round !== 17 || root.version !== "1.0.0" || root.mode !== "data-only-synthetic-fixtures") {
+    throw new Error("Unsupported Round 17 skill index");
+  }
+  const skills = array(root.skills, "Round 17 skill index entries", 8, 8).map((value): Round17SkillIndexEntry => {
+    const row = record(value, "Round 17 skill index entry");
+    const id = text(row.id, "indexed skill ID", skillId);
+    const item: Round17SkillIndexEntry = {
+      id,
+      version: text(row.version, "indexed skill version", version),
+      title: text(row.title, "indexed skill title"),
+      summary: text(row.summary, "indexed skill summary"),
+      repository: text(row.repository, "indexed repository", /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/),
+      commit: text(row.commit, "indexed commit", /^[a-f0-9]{40}$/),
+      sourcePath: text(row.source_path, "indexed source path", /^[A-Za-z0-9._/-]+$/),
+      sourceSha256: text(row.source_sha256, "indexed source hash", /^[a-f0-9]{64}$/),
+      license: text(row.license, "indexed license", /^(MIT|Apache-2\.0)$/) as Round17SkillIndexEntry["license"],
+      retainedPath: text(row.retained_path, "indexed retained path", /^third_party\/[A-Za-z0-9._/-]+$/),
+      licenseFile: text(row.license_file, "indexed license file", /^third_party\/[A-Za-z0-9._/-]+$/),
+      samplePath: text(row.sample_path, "indexed sample path", /^[a-z][a-z0-9-]{1,63}\/1\.0\.0$/),
+    };
+    if (item.version !== "1.0.0" || item.samplePath !== `${id}/1.0.0` || item.sourcePath.includes("..") || item.retainedPath.includes("..") || item.licenseFile.includes("..")) {
+      throw new Error("Invalid Round 17 skill index path or version");
+    }
+    return item;
+  });
+  if (new Set(skills.map(skill => skill.id)).size !== skills.length) throw new Error("Duplicate Round 17 skill index ID");
+  return freeze(skills);
 }
 function freeze<T>(value: T): T {
   if (value && typeof value === "object") { for (const child of Object.values(value)) freeze(child); Object.freeze(value); }

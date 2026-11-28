@@ -14,3 +14,7 @@ The selected JSON packages are inert synthetic fixtures. They contain no executa
 - Selected files are retained verbatim under this folder; SHA-256 values and inert local sample IDs follow. No upstream implementation is executed.
 - `copywriting/understand-customers/SKILL.md` — SHA-256 `79e36cfa540f6227635fe6c9f2e026f03b3883df528affeb3c4f6c4336ac8d3b` → `packages/plugin-skills/samples/customer-pain-map/1.0.0/`; adapted as a fake-only `oi-skill-v1` fixture.
 - `seo/internal-linking/SKILL.md` — SHA-256 `e1ca8bcb74af458e87e904732746180c0e8ecadd0bf74f658168ff76de803099` → `packages/plugin-skills/samples/internal-link-audit/1.0.0/`; adapted as a fake-only `oi-skill-v1` fixture.
+
+## Round 17 source selection
+
+- `seo/seo-title-optimization/SKILL.md` — SHA-256 `c50bb7d1c675c4dc7c374cb6b935c2b851c760334b163f9fe44d6b70c3032be7` → `packages/plugin-skills/samples/seo-title-optimization/1.0.0/`; adapted to fictional page/query/title values; no SERP, crawler, site or analytics source is contacted.
